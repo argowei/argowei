@@ -30,6 +30,12 @@ export const routes: Routes = [
     loadComponent: () => import('./features/schedules/schedule-list').then((m) => m.ScheduleList),
   },
   {
+    path: 'discovery',
+    canActivate: [authGuard],
+    loadComponent: () =>
+      import('./features/discovery/discovery-status').then((m) => m.DiscoveryStatus),
+  },
+  {
     path: 'login',
     canActivate: [loginGuard],
     loadComponent: () => import('./features/login/login').then((m) => m.Login),
