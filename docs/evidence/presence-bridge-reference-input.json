@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "kind": "lab",
+  "device_id": "bridge-target",
+  "start": "2026-11-28T15:08:18.123+00:00",
+  "end": "2026-11-28T15:11:48.123+00:00",
+  "source": {
+    "description": "Administrative link flags read in the target container",
+    "raw_log_sha256": "c211729cb201dc580106d8290a0826f194673ca37225285721e3ecd3856fefc7",
+    "state_definition": "The target veth interface has the administrative UP flag",
+    "completeness": "All link commands and confirmations bracketed on the same host"
+  },
+  "clock": {
+    "offset_ms": 0,
+    "uncertainty_ms": 1,
+    "evidence": "Docker target and scanner use the same host CLOCK_REALTIME; brackets include timestamp rounding"
+  },
+  "events": [
+    {
+      "id": "link-0",
+      "recorded_at": "2026-11-28T15:08:17.061+00:00",
+      "uncertainty_ms": 62,
+      "state": "online"
+    },
+    {
+      "id": "link-1",
+      "recorded_at": "2026-11-28T15:09:03.238+00:00",
+      "uncertainty_ms": 117,
+      "state": "offline"
+    },
+    {
+      "id": "link-2",
+      "recorded_at": "2026-11-28T15:10:48.228+00:00",
+      "uncertainty_ms": 106,
+      "state": "online"
+    }
+  ]
+}

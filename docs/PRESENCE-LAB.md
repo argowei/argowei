@@ -1,5 +1,8 @@
 # Presence lab protocol
 
+The [Docker bridge experiment](PRESENCE-BRIDGE-LAB.md) is a worked example
+with measured scan attempts and independently recorded virtual link states.
+
 This protocol converts persisted scan attempts into the existing
 [presence replay](PRESENCE-REPLAY.md) format. It does not itself create
 independent ground truth or establish field accuracy.

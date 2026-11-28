@@ -9,6 +9,7 @@ on:
       - "migrations/**"
       - "docs/PRESENCE-*.md"
       - "docs/evidence/presence-*.json"
+      - "scripts/presence_bridge_lab.py"
       - ".github/workflows/backend.yml"
   push:
     branches:
@@ -78,6 +79,44 @@ jobs:
 
       - name: Verify database-backed presence export
         run: cargo test --locked -p argowei-api --example presence_export
+
+      - name: Reproduce the controlled Docker bridge report
+        run: |
+          prefix=docs/evidence/presence-bridge
+          cargo run --locked -q -p argowei-api --example presence_reference -- "$prefix-reference-input.json" \
+            | diff -u "$prefix-reference-labels.json" -
+          python3 - "$prefix" <<'PY'
+          import json
+          import runpy
+          import sys
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+
+          prefix = sys.argv[1]
+          reference_input = json.loads(Path(f"{prefix}-reference-input.json").read_text())
+          raw = Path(f"{prefix}-reference-events.json")
+          events = json.loads(raw.read_text())
+          labels = json.loads(Path(f"{prefix}-reference-labels.json").read_text())
+          replay = json.loads(Path(f"{prefix}-replay-input.json").read_text())
+          origin = datetime.fromisoformat(reference_input["start"])
+          end = datetime.fromisoformat(reference_input["end"])
+          millisecond = timedelta(milliseconds=1)
+          epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+          make_reference = runpy.run_path("scripts/presence_bridge_lab.py")["make_reference"]
+          assert make_reference(
+              (origin - epoch) // millisecond, (end - epoch) // millisecond, events, raw
+          ) == reference_input
+          (trace,) = replay["traces"]
+          assert trace["device_id"] == labels["reference"]["device_id"]
+          assert trace["duration_ms"] == (end - origin) // millisecond
+          assert trace["ground_truth"] == [
+              {"at_ms": (datetime.fromisoformat(label["at"]) - origin) // millisecond,
+               "state": label["state"]}
+              for label in labels["ground_truth"]
+          ]
+          PY
+          cargo run --locked -q -p argowei-api --example presence_replay -- "$prefix-replay-input.json" \
+            | diff -u "$prefix-replay-report.json" -
 
       - name: Verify independent reference label conversion
         run: cargo test --locked -p argowei-api --example presence_reference

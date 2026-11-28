@@ -1,0 +1,17 @@
+[
+  {
+    "before_ms": 1795878497001,
+    "after_ms": 1795878497122,
+    "state": "online"
+  },
+  {
+    "before_ms": 1795878543123,
+    "after_ms": 1795878543354,
+    "state": "offline"
+  },
+  {
+    "before_ms": 1795878648123,
+    "after_ms": 1795878648333,
+    "state": "online"
+  }
+]

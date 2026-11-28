@@ -1,0 +1,293 @@
+{
+  "artifact_version": 1,
+  "input_sha256": "c993f852267a9be54fd729df7cbcc65d91d48e6f3d2bbc5b71d16b36e2088255",
+  "report": {
+    "schema_version": 2,
+    "dataset": {
+      "id": "docker-bridge-veth-1",
+      "kind": "lab",
+      "description": "One BusyBox container on an isolated Docker bridge",
+      "ground_truth_source": "Independent administrative link checks; see reference-labels.json"
+    },
+    "policy": {
+      "offline_after_missed_scans": 3,
+      "offline_after_secs": 90
+    },
+    "methodology": "Intervals are [at_ms, next_event_ms), ending at duration_ms. Labels and observations at the same timestamp apply together. Prediction starts unknown until a reply; failed and skipped attempts preserve state and miss count; only completed scans change predictions. An online-to-offline label transition starts a departure; an already-offline prediction detects it with zero delay. A return before detection is undetected; loss of labels or the trace ending before detection is censored. Delay p50/p95 use nearest-rank quantiles of detected departures only; undetected and censored counts are reported separately. Lab provenance is supplied by the recorder, not verified by this tool.",
+    "traces": [
+      {
+        "device_id": "bridge-target",
+        "interface": "eth0",
+        "duration_ms": 210000,
+        "methods": [
+          {
+            "method": "production_and",
+            "metrics": {
+              "duration_ms": 210000,
+              "confusion": {
+                "truth_online": {
+                  "online_ms": 101391,
+                  "offline_ms": 1536,
+                  "unknown_ms": 1858
+                },
+                "truth_offline": {
+                  "online_ms": 76513,
+                  "offline_ms": 28252,
+                  "unknown_ms": 0
+                },
+                "unlabeled_ms": 450
+              },
+              "false_offline_episodes": 1,
+              "false_online_episodes": 1,
+              "completed_scans": 7,
+              "failed_scans": 0,
+              "skipped_scans": 0
+            },
+            "departures": [],
+            "detection": {
+              "departures": 0,
+              "detected": 0,
+              "undetected": 0,
+              "censored": 0,
+              "detected_delay_p50_ms": null,
+              "detected_delay_p95_ms": null
+            }
+          },
+          {
+            "method": "time_only",
+            "metrics": {
+              "duration_ms": 210000,
+              "confusion": {
+                "truth_online": {
+                  "online_ms": 101391,
+                  "offline_ms": 1536,
+                  "unknown_ms": 1858
+                },
+                "truth_offline": {
+                  "online_ms": 76513,
+                  "offline_ms": 28252,
+                  "unknown_ms": 0
+                },
+                "unlabeled_ms": 450
+              },
+              "false_offline_episodes": 1,
+              "false_online_episodes": 1,
+              "completed_scans": 7,
+              "failed_scans": 0,
+              "skipped_scans": 0
+            },
+            "departures": [],
+            "detection": {
+              "departures": 0,
+              "detected": 0,
+              "undetected": 0,
+              "censored": 0,
+              "detected_delay_p50_ms": null,
+              "detected_delay_p95_ms": null
+            }
+          },
+          {
+            "method": "misses_only",
+            "metrics": {
+              "duration_ms": 210000,
+              "confusion": {
+                "truth_online": {
+                  "online_ms": 101391,
+                  "offline_ms": 1536,
+                  "unknown_ms": 1858
+                },
+                "truth_offline": {
+                  "online_ms": 76513,
+                  "offline_ms": 28252,
+                  "unknown_ms": 0
+                },
+                "unlabeled_ms": 450
+              },
+              "false_offline_episodes": 1,
+              "false_online_episodes": 1,
+              "completed_scans": 7,
+              "failed_scans": 0,
+              "skipped_scans": 0
+            },
+            "departures": [],
+            "detection": {
+              "departures": 0,
+              "detected": 0,
+              "undetected": 0,
+              "censored": 0,
+              "detected_delay_p50_ms": null,
+              "detected_delay_p95_ms": null
+            }
+          },
+          {
+            "method": "one_miss",
+            "metrics": {
+              "duration_ms": 210000,
+              "confusion": {
+                "truth_online": {
+                  "online_ms": 101391,
+                  "offline_ms": 1536,
+                  "unknown_ms": 1858
+                },
+                "truth_offline": {
+                  "online_ms": 16508,
+                  "offline_ms": 88257,
+                  "unknown_ms": 0
+                },
+                "unlabeled_ms": 450
+              },
+              "false_offline_episodes": 1,
+              "false_online_episodes": 1,
+              "completed_scans": 7,
+              "failed_scans": 0,
+              "skipped_scans": 0
+            },
+            "departures": [],
+            "detection": {
+              "departures": 0,
+              "detected": 0,
+              "undetected": 0,
+              "censored": 0,
+              "detected_delay_p50_ms": null,
+              "detected_delay_p95_ms": null
+            }
+          }
+        ]
+      }
+    ],
+    "aggregate": [
+      {
+        "method": "production_and",
+        "trace_count": 1,
+        "metrics": {
+          "duration_ms": 210000,
+          "confusion": {
+            "truth_online": {
+              "online_ms": 101391,
+              "offline_ms": 1536,
+              "unknown_ms": 1858
+            },
+            "truth_offline": {
+              "online_ms": 76513,
+              "offline_ms": 28252,
+              "unknown_ms": 0
+            },
+            "unlabeled_ms": 450
+          },
+          "false_offline_episodes": 1,
+          "false_online_episodes": 1,
+          "completed_scans": 7,
+          "failed_scans": 0,
+          "skipped_scans": 0
+        },
+        "detection": {
+          "departures": 0,
+          "detected": 0,
+          "undetected": 0,
+          "censored": 0,
+          "detected_delay_p50_ms": null,
+          "detected_delay_p95_ms": null
+        }
+      },
+      {
+        "method": "time_only",
+        "trace_count": 1,
+        "metrics": {
+          "duration_ms": 210000,
+          "confusion": {
+            "truth_online": {
+              "online_ms": 101391,
+              "offline_ms": 1536,
+              "unknown_ms": 1858
+            },
+            "truth_offline": {
+              "online_ms": 76513,
+              "offline_ms": 28252,
+              "unknown_ms": 0
+            },
+            "unlabeled_ms": 450
+          },
+          "false_offline_episodes": 1,
+          "false_online_episodes": 1,
+          "completed_scans": 7,
+          "failed_scans": 0,
+          "skipped_scans": 0
+        },
+        "detection": {
+          "departures": 0,
+          "detected": 0,
+          "undetected": 0,
+          "censored": 0,
+          "detected_delay_p50_ms": null,
+          "detected_delay_p95_ms": null
+        }
+      },
+      {
+        "method": "misses_only",
+        "trace_count": 1,
+        "metrics": {
+          "duration_ms": 210000,
+          "confusion": {
+            "truth_online": {
+              "online_ms": 101391,
+              "offline_ms": 1536,
+              "unknown_ms": 1858
+            },
+            "truth_offline": {
+              "online_ms": 76513,
+              "offline_ms": 28252,
+              "unknown_ms": 0
+            },
+            "unlabeled_ms": 450
+          },
+          "false_offline_episodes": 1,
+          "false_online_episodes": 1,
+          "completed_scans": 7,
+          "failed_scans": 0,
+          "skipped_scans": 0
+        },
+        "detection": {
+          "departures": 0,
+          "detected": 0,
+          "undetected": 0,
+          "censored": 0,
+          "detected_delay_p50_ms": null,
+          "detected_delay_p95_ms": null
+        }
+      },
+      {
+        "method": "one_miss",
+        "trace_count": 1,
+        "metrics": {
+          "duration_ms": 210000,
+          "confusion": {
+            "truth_online": {
+              "online_ms": 101391,
+              "offline_ms": 1536,
+              "unknown_ms": 1858
+            },
+            "truth_offline": {
+              "online_ms": 16508,
+              "offline_ms": 88257,
+              "unknown_ms": 0
+            },
+            "unlabeled_ms": 450
+          },
+          "false_offline_episodes": 1,
+          "false_online_episodes": 1,
+          "completed_scans": 7,
+          "failed_scans": 0,
+          "skipped_scans": 0
+        },
+        "detection": {
+          "departures": 0,
+          "detected": 0,
+          "undetected": 0,
+          "censored": 0,
+          "detected_delay_p50_ms": null,
+          "detected_delay_p95_ms": null
+        }
+      }
+    ]
+  }
+}
