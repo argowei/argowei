@@ -2,33 +2,18 @@ name: Backend
 
 on:
   pull_request:
-    paths:
+    paths: &backend_paths
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "migrations/**"
-      - "docs/PRESENCE-EVALUATION.md"
-      - "docs/evidence/presence-evaluation.json"
-      - "docs/PRESENCE-REPLAY.md"
-      - "docs/PRESENCE-LAB.md"
-      - "docs/PRESENCE-REFERENCE.md"
-      - "docs/evidence/presence-replay*.json"
+      - "docs/PRESENCE-*.md"
+      - "docs/evidence/presence-*.json"
       - ".github/workflows/backend.yml"
   push:
     branches:
       - main
-    paths:
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "migrations/**"
-      - "docs/PRESENCE-EVALUATION.md"
-      - "docs/evidence/presence-evaluation.json"
-      - "docs/PRESENCE-REPLAY.md"
-      - "docs/PRESENCE-LAB.md"
-      - "docs/PRESENCE-REFERENCE.md"
-      - "docs/evidence/presence-replay*.json"
-      - ".github/workflows/backend.yml"
+    paths: *backend_paths
 
 permissions:
   contents: read
