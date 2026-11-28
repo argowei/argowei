@@ -92,10 +92,11 @@ Use the [synthetic threshold sweep](PRESENCE-SWEEP.md) to compare settings
 under modeled conditions and the [lab protocol](PRESENCE-LAB.md) to measure
 the trade-off on your own network.
 
-A failed scan is still visible: `GET /api/discovery/status` (authenticated)
-lists, per configured interface, the last attempt, last success and summary,
-the last error, and the number of consecutive failures. This API snapshot
-resets on restart; the attempt history is persisted in `scan_attempts`.
+The **Discovery** page shows the latest completed or failed attempt on each
+interface, the last successful sighting count, and any ongoing failure streak.
+Refreshing the page's status reads the authenticated `GET /api/discovery/status`
+snapshot. The snapshot resets on restart. The attempt history is persisted in
+`scan_attempts`.
 
 `is_online` is only the current view. The evidence is kept for analysis:
 

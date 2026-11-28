@@ -38,6 +38,7 @@ interface HealthResponse {
           </a>
           <a routerLink="/events" routerLinkActive="active">Timeline</a>
           <a routerLink="/schedules" routerLinkActive="active">Schedules</a>
+          <a routerLink="/discovery" routerLinkActive="active">Discovery</a>
         </nav>
         <span class="spacer"></span>
         <span
@@ -83,6 +84,7 @@ interface HealthResponse {
     }
     nav {
       display: flex;
+      flex-wrap: wrap;
       gap: 1rem;
     }
     nav a.active {
