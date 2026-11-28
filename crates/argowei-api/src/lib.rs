@@ -20,6 +20,7 @@ pub mod events;
 pub mod groups;
 pub mod names;
 pub mod presence;
+pub mod retention;
 pub mod routes;
 pub mod scans;
 pub mod state;

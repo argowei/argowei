@@ -198,6 +198,19 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
         if duration_ms == 0 {
             return Err("trace duration must be positive".into());
         }
+        let pruned_through: Option<DateTime<Utc>> = sqlx::query_scalar(
+            "SELECT pruned_through FROM discovery_retention WHERE interface = $1",
+        )
+        .bind(&window.interface)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| format!("cannot check discovery retention: {e}"))?;
+        if let Some(through) = pruned_through.filter(|through| *through >= window.start) {
+            return Err(format!(
+                "device {}: discovery evidence was pruned through {}; use a later window or a preserved export",
+                window.device_id, through.to_rfc3339()
+            ));
+        }
         let ground_truth = labels(&window)?;
         let mac = window.mac_address.to_ascii_lowercase();
         let known: bool =
@@ -451,6 +464,26 @@ mod tests {
         // The pseudonym travels; the real MAC never does.
         assert!(value.to_string().contains("device-1"));
         assert!(!value.to_string().contains(MAC));
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn rejects_pruned_evidence_only_for_the_affected_interface(db: PgPool) {
+        let study = seed(&db).await;
+        let insert = |interface: &'static str| {
+            sqlx::query(
+                "INSERT INTO discovery_retention (interface, pruned_through) VALUES ($1, $2)",
+            )
+            .bind(interface)
+            .bind(start())
+        };
+        insert("eth1").execute(&db).await.unwrap();
+        assert!(export(&db, serde_json::from_value(study.clone()).unwrap())
+            .await
+            .is_ok());
+        insert("eth0").execute(&db).await.unwrap();
+        assert!(export_error(&db, study)
+            .await
+            .contains("evidence was pruned through"));
     }
 
     #[sqlx::test(migrations = "../../migrations")]
