@@ -139,3 +139,83 @@ runs with all capabilities dropped except `NET_RAW`. Consequences:
 
 Add `NET_ADMIN` to the backend's `cap_add` only when you enable firewall
 enforcement.
+
+## 4. Database backup and recovery
+
+The database contains inventory, scan history, account hashes and audit
+records. Create backups with private file permissions and store a protected
+copy outside the database host. Keep the matching Argowei revision and
+deployment configuration with your recovery records. The logical archive
+covers one database. PostgreSQL roles and server settings require their own
+backup if you manage PostgreSQL separately.
+
+### Create a backup with Docker Compose
+
+Run from the deployment directory, using the Compose files for that deployment.
+PostgreSQL takes a consistent snapshot while Argowei continues running.
+Read the database name from the running backend so backups follow a recovery
+cutover. If the backend is stopped, set `source_db` explicitly to its database
+name in place of the lookup.
+
+```bash
+(
+  set -eu
+  source_db=$(docker compose exec -T backend printenv POSTGRES_DB)
+  test -n "$source_db"
+  umask 077
+  backup=$(mktemp ./argowei-db.XXXXXXXX.dump)
+  docker compose exec -T db sh -ceu '
+    exec pg_dump --format=custom -U "$POSTGRES_USER" -d "$1"
+  ' sh "$source_db" > "$backup"
+  docker compose exec -T db pg_restore --list < "$backup" >/dev/null
+  printf 'Backup archive: %s\n' "$backup"
+)
+```
+
+Retain the file only if all commands succeed. The list check reads the archive
+catalog. A restore into a fresh database checks that its contents can be loaded.
+
+### Restore and verify a backup
+
+Set `backup` to the archive path, `active_db` to the currently configured
+backend database name, and `restore_db` to a fresh database name. Use a
+trusted archive and the PostgreSQL major version used by the backup.
+`createdb` fails if the target already exists. The restore assigns objects
+to the destination role and loads the archive in one transaction.
+
+```bash
+docker compose exec -T db sh -ceu '
+  test -n "$1"
+  test "$2" != "$1"
+  createdb --template=template0 -U "$POSTGRES_USER" -- "$2"
+  exec pg_restore --single-transaction --no-owner --no-privileges -U "$POSTGRES_USER" -d "$2"
+' sh "$active_db" "$restore_db" < "$backup"
+```
+
+Before switching the API, check the restored migration history and a sample
+of inventory and event records using read-only SQL. Check the results against
+the backup's expected state. Starting a second API could run schedules stored
+in the archive.
+
+```bash
+docker compose exec -T db sh -ceu '
+  exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$1"
+' sh "$restore_db" <<'SQL'
+SELECT version, success FROM _sqlx_migrations ORDER BY version;
+SELECT (SELECT count(*) FROM devices) AS devices,
+       (SELECT count(*) FROM events) AS events;
+SQL
+```
+
+For a planned cutover, stop the API and any other writers before making the
+final backup. The archive contains data as of its snapshot time. Keep the
+previous database available for rollback. With Compose, set `POSTGRES_DB`
+for the backend and run
+`docker compose up -d --no-deps --force-recreate backend` using the same
+Compose files. This applies the new connection without restarting PostgreSQL.
+Check `/api/health` and authenticated inventory access after the switch.
+
+The [Docker CI workflow](../.github/workflows/docker.yml) exercises the dump
+and restore against a disposable, migrated database. It compares the fixture
+devices, addresses and SQLx migration history before and after recovery, then
+checks that the next backup follows the backend to its restored database.
