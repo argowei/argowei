@@ -485,6 +485,7 @@ To produce the reports locally, install `cargo-llvm-cov` and the Rust
 Use Node.js 24 for the frontend report.
 
 ```bash
+mkdir -p target/coverage
 cargo llvm-cov --workspace --locked --lcov --output-path target/coverage/lcov.info
 cargo llvm-cov report --locked --html --output-dir target/coverage
 (cd frontend && npm ci && npm test -- --watch=false --coverage)

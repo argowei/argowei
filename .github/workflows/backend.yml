@@ -80,6 +80,7 @@ jobs:
 
       - name: Test and measure coverage
         run: |
+          mkdir -p target/coverage
           cargo llvm-cov --workspace --locked --lcov --output-path target/coverage/lcov.info
           cargo llvm-cov report --locked --html --output-dir target/coverage
           test -s target/coverage/html/index.html
