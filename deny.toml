@@ -1,0 +1,7 @@
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "Maintenance advisory for Chrono. Migration of persisted timestamps and replay formats is tracked in issue #44." },
+]
