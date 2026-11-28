@@ -141,9 +141,33 @@ The [lab export protocol](PRESENCE-LAB.md) describes how to turn recorded
 attempts into replay input with independent labels.
 
 Re-scans only move `last_seen` forward. A device that changes IP keeps its
-old address row, and when an IP moves to a different device both rows are
-kept; the newest `last_seen` is the current holder. Devices that do not answer
-are left unchanged (online/offline tracking is a separate feature).
+old address row. When an IP moves to a different device, the newest `last_seen`
+identifies the current holder and both rows are kept.
+
+### Historical discovery retention
+
+The maintenance command previews eligible observation counts using the API's
+database settings. An explicit `--apply` prunes old completed scans, their
+sightings and journal entries, and standalone failed or skipped attempts.
+Timestamps equal to the cutoff stay outside the requested cleanup window.
+The latest completed scan on each interface and scans that can still count
+toward an online device's next offline transition are protected.
+Administrative events and current inventory remain available.
+
+```bash
+cargo run --locked -p argowei-api -- retention --before 2026-10-01T00:00:00Z
+cargo run --locked -p argowei-api -- retention --before 2026-10-01T00:00:00Z --apply
+```
+
+For Docker, use `docker compose exec backend /app/argowei-api retention` with
+the same flags. Run the migrated API first. Each cleanup batch commits with
+its audit count and may leave other concurrently locked rows for a later
+invocation. Export research windows before cleanup. The lab exporter refuses
+windows that may overlap pruned evidence on their interface.
+Cleanup and completed scans coordinate at the transaction boundary. A completed
+scan that arrives within pruned completed history is rejected. Outside that
+window, a reply older than a device's `last_seen` is kept as evidence and leaves
+its current presence unchanged.
 
 ## Authentication
 

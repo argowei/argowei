@@ -13,6 +13,7 @@ use super::{ObservedHost, ScanSummary};
 use crate::alerts;
 use crate::events;
 use crate::presence::PresencePolicy;
+use crate::retention;
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
@@ -45,6 +46,7 @@ pub async fn record_scan(
         ..ScanSummary::default()
     };
     let mut tx = db.begin().await?;
+    retention::guard_scan(&mut tx, interface, seen_at).await?;
 
     let scan = ScanContext {
         id: insert_scan(&mut tx, interface, hosts.len(), seen_at).await?,
@@ -133,8 +135,9 @@ async fn insert_scan(
     .await
 }
 
-/// Inserts the device, or marks a known one online and moves `last_seen`
-/// forward. A new device is named after its MAC; the name lookups
+/// Inserts the device, or records a current reply and moves `last_seen`
+/// forward. An older reply keeps the existing presence state. A new device
+/// is named after its MAC; the name lookups
 /// ([`crate::names`]) replace that with a real name once they find one.
 async fn upsert_device(
     tx: &mut Tx<'_>,
@@ -157,7 +160,7 @@ async fn upsert_device(
              (name, mac_address, is_online, first_seen, last_seen, last_seen_interface) \
          VALUES ($1, $1, true, $2, $2, $3) \
          ON CONFLICT (mac_address) DO UPDATE SET \
-             is_online = true, \
+             is_online = devices.is_online OR EXCLUDED.last_seen >= devices.last_seen, \
              last_seen_interface = CASE \
                  WHEN EXCLUDED.last_seen >= devices.last_seen \
                  THEN EXCLUDED.last_seen_interface \
@@ -219,7 +222,9 @@ async fn record_device_event(
         {
             summary.new_alerts += 1;
         }
-    } else if let Some((false, offline_since)) = device.previous {
+    } else if let Some((false, last_seen_before)) =
+        device.previous.filter(|(_, at)| *at <= scan.seen_at)
+    {
         summary.came_online += 1;
         events::record(
             &mut **tx,
@@ -229,7 +234,7 @@ async fn record_device_event(
                 interface: scan.interface.to_owned(),
                 scan_id: scan.id,
                 ip: ip.to_owned(),
-                last_seen_before: offline_since,
+                last_seen_before,
             }),
         )
         .await?;

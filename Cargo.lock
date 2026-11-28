@@ -99,6 +99,7 @@ dependencies = [
  "axum-extra",
  "base64",
  "chrono",
+ "clap",
  "dotenvy",
  "http-body-util",
  "rand",
