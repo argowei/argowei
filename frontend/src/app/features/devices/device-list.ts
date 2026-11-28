@@ -19,6 +19,7 @@ import {
   sortDevices,
 } from './device-filter';
 import { DeviceSummary } from './device-summary';
+import { inventoryExport } from './inventory-export';
 
 /**
  * All devices, filtered and sorted in the browser, refreshed every
@@ -33,6 +34,15 @@ import { DeviceSummary } from './device-summary';
         <h1>Devices</h1>
         @if (devices().length) {
           <p class="muted" aria-live="polite">{{ shown().length }} of {{ devices().length }}</p>
+          <button
+            type="button"
+            class="secondary export"
+            [disabled]="loading() || !shown().length"
+            title="Download the displayed devices, including IP and MAC addresses"
+            (click)="download()"
+          >
+            Export JSON
+          </button>
         }
       </header>
 
@@ -170,7 +180,11 @@ import { DeviceSummary } from './device-summary';
     .page-head {
       display: flex;
       align-items: baseline;
+      flex-wrap: wrap;
       gap: 1rem;
+    }
+    .export {
+      margin-left: auto;
     }
     .page-head h1 {
       margin: 0;
@@ -306,6 +320,7 @@ export class DeviceList {
   );
 
   private readonly reloads = new Subject<void>();
+  private snapshotLoadedAt: string | null = null;
 
   constructor() {
     // Polls on a timer; "Retry" triggers an immediate load. switchMap drops a
@@ -328,6 +343,7 @@ export class DeviceList {
         if (result.ok) {
           this.devices.set(result.devices);
           this.groups.set(result.groups);
+          this.snapshotLoadedAt = new Date().toISOString();
           this.error.set(null);
         } else {
           // Keep showing the last known devices; the template says so.
@@ -341,6 +357,28 @@ export class DeviceList {
     this.loading.set(true);
     this.error.set(null);
     this.reloads.next();
+  }
+
+  protected download(): void {
+    const devices = this.shown();
+    if (this.snapshotLoadedAt === null || this.loading() || devices.length === 0) return;
+
+    const now = new Date().toISOString();
+    const data = inventoryExport(devices, {
+      snapshot_loaded_at: this.snapshotLoadedAt,
+      exported_at: now,
+      stale: this.error() !== null,
+      filter: this.filter(),
+      sort: this.sort(),
+    });
+    const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `argowei-inventory-${now.slice(0, 10)}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
   protected setQuery(event: Event): void {

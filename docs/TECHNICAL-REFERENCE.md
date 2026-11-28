@@ -172,6 +172,16 @@ The dashboard redirects to `/setup` on a fresh install (paste the token from
 the server log) and to `/login` otherwise. An expired session sends you back
 to the login page and returns you to where you were afterwards.
 
+## Inventory export
+
+The **Devices** page can **Export JSON** for the current filter and sort.
+The versioned local download records when the dashboard loaded the snapshot
+and when it was exported, flags a snapshot retained after a failed refresh,
+and preserves original observation timestamps. It includes IP and MAC
+addresses and omits operator notes. This is an inventory snapshot; the
+[lab protocol](PRESENCE-LAB.md) defines the independent input required for
+evaluating presence accuracy.
+
 ## Device labels and notes
 
 `PATCH /api/devices/{id}` sets a user label and free-text notes:
