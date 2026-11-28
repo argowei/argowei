@@ -153,7 +153,7 @@ jobs:
           UPDATE devices SET label = 'Post-cutover fixture' WHERE mac_address = '02:00:00:00:00:01';
           SQL
           dump_active_database > "$backup"
-          docker compose exec -T db pg_restore --data-only --table=devices < "$backup" |
+          docker compose exec -T db pg_restore --file=- --data-only --table=devices < "$backup" |
             grep -F 'Post-cutover fixture' >/dev/null
 
       - name: Show container logs
