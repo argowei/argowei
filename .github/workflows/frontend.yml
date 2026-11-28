@@ -35,6 +35,10 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Audit locked dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
       - name: Check formatting
         working-directory: frontend
         run: npm run format:check

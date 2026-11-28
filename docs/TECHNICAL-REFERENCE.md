@@ -465,6 +465,11 @@ API integration tests need Postgres and a `DATABASE_URL` (each test creates
 its own database), e.g. `DATABASE_URL=postgres://argowei:argowei@localhost:5432/argowei`
 with `docker compose up db`.
 
+The dependency checks run `cargo deny --locked check advisories` for the
+Linux amd64 and arm64 dependency graph and `npm audit --audit-level=high`
+in `frontend/`. The [Cargo audit configuration](../deny.toml) records the
+temporary exception for Chrono's maintenance advisory.
+
 ## Database migrations
 
 Schema changes are plain SQL files in `migrations/`, embedded in the API
