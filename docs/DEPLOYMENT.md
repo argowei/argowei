@@ -68,6 +68,10 @@ The API applies pending migrations before serving requests.
 
 ## 3. Docker Compose (host network)
 
+The Compose workflow builds and smoke-tests the API and dashboard on native
+Linux amd64 and arm64 runners. It checks the built image architecture, startup
+with PostgreSQL, and frontend routing through the API proxy.
+
 Set a unique PostgreSQL password in `.env` before a persistent deployment.
 For a local, disposable lab setup:
 
