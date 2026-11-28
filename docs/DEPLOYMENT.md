@@ -217,4 +217,5 @@ Check `/api/health` and authenticated inventory access after the switch.
 
 The [Docker CI workflow](../.github/workflows/docker.yml) exercises the dump
 and restore against a disposable, migrated database. It compares the fixture
-devices, addresses and SQLx migration history before and after recovery.
+devices, addresses and SQLx migration history before and after recovery, then
+checks that the next backup follows the backend to its restored database.

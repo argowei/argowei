@@ -110,6 +110,15 @@ jobs:
             ' sh "$1"
           }
 
+          dump_active_database() {
+            local active_db
+            active_db=$(docker compose exec -T backend printenv POSTGRES_DB)
+            test -n "$active_db"
+            docker compose exec -T db sh -ceu '
+              exec pg_dump --format=custom -U "$POSTGRES_USER" -d "$1"
+            ' sh "$active_db"
+          }
+
           snapshot() {
             psql_db "$1" <<'SQL'
           SELECT jsonb_build_object(
@@ -125,9 +134,7 @@ jobs:
           jq -e '(.devices | length) == 5 and (.addresses | length) == 5 and
             (.migrations | length) > 0 and all(.migrations[]; .success)' <<< "$source" >/dev/null
 
-          docker compose exec -T db sh -ceu '
-            exec pg_dump --format=custom -U "$POSTGRES_USER" -d "$1"
-          ' sh "$source_db" > "$backup"
+          dump_active_database > "$backup"
           docker compose exec -T db sh -ceu '
             test "$2" != "$1"
             createdb --template=template0 -U "$POSTGRES_USER" -- "$2"
@@ -136,6 +143,18 @@ jobs:
 
           restored=$(snapshot "$restore_db")
           test "$source" = "$restored"
+
+          export POSTGRES_DB="$restore_db"
+          docker compose up -d --no-build --no-deps --force-recreate backend
+          curl --fail --silent --show-error --retry 12 --retry-connrefused --retry-delay 1 \
+            http://localhost:4200/api/health | jq -e '.database == "ok"' >/dev/null
+          test "$(docker compose exec -T db printenv POSTGRES_DB)" = "$source_db"
+          psql_db "$restore_db" <<'SQL'
+          UPDATE devices SET label = 'Post-cutover fixture' WHERE mac_address = '02:00:00:00:00:01';
+          SQL
+          dump_active_database > "$backup"
+          docker compose exec -T db pg_restore --data-only --table=devices < "$backup" |
+            grep -F 'Post-cutover fixture' >/dev/null
 
       - name: Show container logs
         if: failure()
