@@ -1,8 +1,8 @@
 {
   "artifact_version": 1,
-  "input_sha256": "c993f852267a9be54fd729df7cbcc65d91d48e6f3d2bbc5b71d16b36e2088255",
+  "input_sha256": "4f8c7a9de486a495ab4c9f8c1d43730ed53ce15fb567e5f1f1096dd09837fda2",
   "report": {
-    "schema_version": 2,
+    "schema_version": 3,
     "dataset": {
       "id": "docker-bridge-veth-1",
       "kind": "lab",
@@ -13,7 +13,7 @@
       "offline_after_missed_scans": 3,
       "offline_after_secs": 90
     },
-    "methodology": "Intervals are [at_ms, next_event_ms), ending at duration_ms. Labels and observations at the same timestamp apply together. Prediction starts unknown until a reply; failed and skipped attempts preserve state and miss count; only completed scans change predictions. An online-to-offline label transition starts a departure; an already-offline prediction detects it with zero delay. A return before detection is undetected; loss of labels or the trace ending before detection is censored. Delay p50/p95 use nearest-rank quantiles of detected departures only; undetected and censored counts are reported separately. Lab provenance is supplied by the recorder, not verified by this tool.",
+    "methodology": "Intervals are [at_ms, next_event_ms), ending at duration_ms. Labels and observations at the same timestamp apply together. Prediction starts unknown until a reply; failed and skipped attempts preserve state and miss count; only completed scans change predictions. An online-to-offline label transition starts a departure; an already-offline prediction detects it with zero delay. A return before detection is undetected; loss of labels or the trace ending before detection is censored. Delay p50/p95 use nearest-rank quantiles of detected departures only; undetected and censored counts are reported separately. Lab provenance is supplied by the recorder, not verified by this tool. Declared departure windows are scored separately, starting at the latest possible departure. Bounds describe the delay to the first offline prediction at or after that point. Predictions within the uncertain window do not establish detection.",
     "traces": [
       {
         "device_id": "bridge-target",
@@ -51,7 +51,22 @@
               "censored": 0,
               "detected_delay_p50_ms": null,
               "detected_delay_p95_ms": null
-            }
+            },
+            "bounded_departures": [
+              {
+                "earliest_ms": 44997,
+                "latest_ms": 45233,
+                "outcome_after_latest": {
+                  "status": "detected",
+                  "detected_at_ms": 121746,
+                  "delay_ms": 76513
+                },
+                "delay_from_departure_ms": {
+                  "minimum": 76513,
+                  "maximum": 76749
+                }
+              }
+            ]
           },
           {
             "method": "time_only",
@@ -84,7 +99,22 @@
               "censored": 0,
               "detected_delay_p50_ms": null,
               "detected_delay_p95_ms": null
-            }
+            },
+            "bounded_departures": [
+              {
+                "earliest_ms": 44997,
+                "latest_ms": 45233,
+                "outcome_after_latest": {
+                  "status": "detected",
+                  "detected_at_ms": 121746,
+                  "delay_ms": 76513
+                },
+                "delay_from_departure_ms": {
+                  "minimum": 76513,
+                  "maximum": 76749
+                }
+              }
+            ]
           },
           {
             "method": "misses_only",
@@ -117,7 +147,22 @@
               "censored": 0,
               "detected_delay_p50_ms": null,
               "detected_delay_p95_ms": null
-            }
+            },
+            "bounded_departures": [
+              {
+                "earliest_ms": 44997,
+                "latest_ms": 45233,
+                "outcome_after_latest": {
+                  "status": "detected",
+                  "detected_at_ms": 121746,
+                  "delay_ms": 76513
+                },
+                "delay_from_departure_ms": {
+                  "minimum": 76513,
+                  "maximum": 76749
+                }
+              }
+            ]
           },
           {
             "method": "one_miss",
@@ -150,7 +195,22 @@
               "censored": 0,
               "detected_delay_p50_ms": null,
               "detected_delay_p95_ms": null
-            }
+            },
+            "bounded_departures": [
+              {
+                "earliest_ms": 44997,
+                "latest_ms": 45233,
+                "outcome_after_latest": {
+                  "status": "detected",
+                  "detected_at_ms": 61741,
+                  "delay_ms": 16508
+                },
+                "delay_from_departure_ms": {
+                  "minimum": 16508,
+                  "maximum": 16744
+                }
+              }
+            ]
           }
         ]
       }
@@ -187,6 +247,12 @@
           "censored": 0,
           "detected_delay_p50_ms": null,
           "detected_delay_p95_ms": null
+        },
+        "bounded_detection": {
+          "departures": 1,
+          "detected": 1,
+          "undetected": 0,
+          "censored": 0
         }
       },
       {
@@ -220,6 +286,12 @@
           "censored": 0,
           "detected_delay_p50_ms": null,
           "detected_delay_p95_ms": null
+        },
+        "bounded_detection": {
+          "departures": 1,
+          "detected": 1,
+          "undetected": 0,
+          "censored": 0
         }
       },
       {
@@ -253,6 +325,12 @@
           "censored": 0,
           "detected_delay_p50_ms": null,
           "detected_delay_p95_ms": null
+        },
+        "bounded_detection": {
+          "departures": 1,
+          "detected": 1,
+          "undetected": 0,
+          "censored": 0
         }
       },
       {
@@ -286,6 +364,12 @@
           "censored": 0,
           "detected_delay_p50_ms": null,
           "detected_delay_p95_ms": null
+        },
+        "bounded_detection": {
+          "departures": 1,
+          "detected": 1,
+          "undetected": 0,
+          "censored": 0
         }
       }
     ]

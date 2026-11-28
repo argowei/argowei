@@ -26,7 +26,7 @@ diagnostic on stderr and exit status 1. No database, sockets, privileges, or
 wall clock are involved. `input_sha256` identifies the exact input bytes,
 including whitespace; it establishes reproducibility, not authenticity.
 
-## Input contract (version 2)
+## Input contract (versions 1–3)
 
 ```json
 {
@@ -61,8 +61,8 @@ including whitespace; it establishes reproducibility, not authenticity.
   `ground_truth_source` are required nonempty provenance declarations. The
   tool cannot verify that labels were actually measured independently.
 - Version 1 inputs remain readable with their original `reply`, `miss`, and
-  `failed` outcomes. `skipped` requires version 2. Reports use schema version
-  2, including when replaying a version 1 input.
+  `failed` outcomes. `skipped` requires version 2 or 3. Reports use schema
+  version 2 for version 1 or 2 input, and version 3 for version 3 input.
 - `policy` is optional; its defaults are 3 missed scans and 900 seconds. When
   present, both fields are required. The miss threshold must be positive;
   a zero time threshold is allowed.
@@ -81,6 +81,15 @@ including whitespace; it establishes reproducibility, not authenticity.
 - Ground truth is `online`, `offline`, or explicitly `unknown`. Before its
   first label it is unknown. A label applies until the next change or trace
   end. An observation and label at the same offset take effect together.
+- Version 3 supports an optional `departure_windows` array on each trace.
+  Each entry is `{"earliest_ms": 420000, "latest_ms": 421000}` with bounds
+  from an independent reference for one confirmed online-to-offline change.
+  The ground-truth labels at the two bounds must be `unknown` and `offline`,
+  respectively, with a preceding `online` label and no intermediate label.
+  Windows must have positive width and be ordered and disjoint. For reference
+  events with clock and sensing uncertainty, use the
+  [reference label converter](PRESENCE-REFERENCE.md) and
+  [study exporter](PRESENCE-LAB.md).
 
 ## Replay semantics
 
@@ -122,7 +131,8 @@ scans can change the miss count and therefore the predictions.
 | `metrics.false_offline_episodes` | Distinct intervals where the device is labeled online but predicted offline |
 | `metrics.false_online_episodes` | Distinct intervals where the device is labeled offline but predicted online |
 | `metrics.completed_scans`, `failed_scans`, `skipped_scans` | Counts of usable scans, failed scans, and skipped attempts |
-| `departures` | Every observed `online` → `offline` label transition and its outcome |
+| `departures` | Every exact `online` → `offline` label transition and its outcome |
+| `bounded_departures` | Outcomes for independently declared departure windows, when supplied |
 
 The six confusion cells plus `unlabeled_ms` partition the complete trace
 duration. Unknown predictions on known labels remain visible; they are
@@ -137,8 +147,8 @@ episode. An already offline prediction has delay zero; any preceding false
 offline duration is still counted. Returning online before detection gives
 `status: undetected`. Trace end or loss of the reference label before
 detection gives `status: censored` with the reason and observation duration.
-An initial offline label or `unknown` → `offline` transition is not an
-observed departure, because the departure time is not known.
+An initial offline label or an unqualified `unknown` → `offline` transition
+does not identify an exact departure time.
 
 `detection` reports detected, undetected, and censored counts separately.
 Its p50/p95 delays use nearest rank over **detected departures only** (null
@@ -146,6 +156,16 @@ when there are none). Always read these quantiles with the outcome counts:
 detecting only the easiest departures must not look like good overall
 latency. No population-level accuracy, confidence intervals, probe overhead,
 or CPU measurements are inferred by this replay.
+
+For a bounded departure, scoring starts at `latest_ms`. The
+`outcome_after_latest` uses the same outcome statuses and treats `latest_ms`
+as its origin. If detected, `delay_from_departure_ms` ranges from
+`detected_at_ms - latest_ms` to `detected_at_ms - earliest_ms`. These bounds
+describe the delay from the actual departure to the first offline prediction
+at or after `latest_ms`. An already offline prediction counts at `latest_ms`.
+Uncertain reference time remains unlabeled in confusion metrics. The aggregate
+`bounded_detection` counts outcomes for these windows separately. The exact
+departure quantiles continue to use only exact departures.
 
 ## Collect a first lab dataset
 

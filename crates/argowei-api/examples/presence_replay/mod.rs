@@ -6,14 +6,16 @@ mod tests;
 
 use std::{collections::HashSet, time::Duration};
 
+use crate::departure_windows::{self, State};
 use argowei_api::presence::PresencePolicy;
 use chrono::{DateTime, Utc};
 pub use model::Report;
 use model::*;
 
 const METHODOLOGY: &str = "Intervals are [at_ms, next_event_ms), ending at duration_ms. Labels and observations at the same timestamp apply together. Prediction starts unknown until a reply; failed and skipped attempts preserve state and miss count; only completed scans change predictions. An online-to-offline label transition starts a departure; an already-offline prediction detects it with zero delay. A return before detection is undetected; loss of labels or the trace ending before detection is censored. Delay p50/p95 use nearest-rank quantiles of detected departures only; undetected and censored counts are reported separately. Lab provenance is supplied by the recorder, not verified by this tool.";
+const WINDOW_METHODOLOGY: &str = "Declared departure windows are scored separately, starting at the latest possible departure. Bounds describe the delay to the first offline prediction at or after that point. Predictions within the uncertain window do not establish detection.";
 
-/// Parse and validate v1 or v2 JSON, then replay all four methods without I/O.
+/// Parse and validate versioned JSON, then replay all four methods without I/O.
 pub fn replay_json(input: &[u8]) -> Result<Report, String> {
     let input: Input = serde_json::from_slice(input).map_err(|error| error.to_string())?;
     validate(&input)?;
@@ -36,31 +38,46 @@ pub fn replay_json(input: &[u8]) -> Result<Report, String> {
         .map(|(index, method)| {
             let mut metrics = Metrics::default();
             let mut departures = Vec::new();
+            let mut bounded = BoundedDetectionSummary::default();
             for trace in &traces {
-                metrics.add(&trace.methods[index].metrics);
-                departures.extend(trace.methods[index].departures.iter());
+                let result = &trace.methods[index];
+                metrics.add(&result.metrics);
+                departures.extend(&result.departures);
+                for departure in &result.bounded_departures {
+                    bounded.departures += 1;
+                    match departure.outcome_after_latest {
+                        Detection::Detected { .. } => bounded.detected += 1,
+                        Detection::Undetected { .. } => bounded.undetected += 1,
+                        Detection::Censored { .. } => bounded.censored += 1,
+                    }
+                }
             }
             AggregateReport {
                 method: *method,
                 trace_count: traces.len(),
                 metrics,
                 detection: summarize(departures),
+                bounded_detection: (bounded.departures > 0).then_some(bounded),
             }
         })
         .collect();
     Ok(Report {
-        schema_version: 2,
+        schema_version: input.schema_version.max(2),
         dataset: input.dataset,
         policy: input.policy,
-        methodology: METHODOLOGY,
+        methodology: if input.schema_version >= 3 {
+            format!("{METHODOLOGY} {WINDOW_METHODOLOGY}")
+        } else {
+            METHODOLOGY.to_owned()
+        },
         traces,
         aggregate,
     })
 }
 
 fn validate(input: &Input) -> Result<(), String> {
-    if !matches!(input.schema_version, 1 | 2) {
-        return Err("schema_version must be 1 or 2".into());
+    if !matches!(input.schema_version, 1..=3) {
+        return Err("schema_version must be 1, 2 or 3".into());
     }
     for (name, value) in [
         ("dataset.id", &input.dataset.id),
@@ -113,6 +130,10 @@ fn validate(input: &Input) -> Result<(), String> {
             trace.duration_ms,
             trace.ground_truth.iter().map(|event| event.at_ms),
         )?;
+        if input.schema_version < 3 && !trace.departure_windows.is_empty() {
+            return Err("departure windows require schema_version 3".into());
+        }
+        departure_windows::validate(&trace.departure_windows, &trace.ground_truth)?;
     }
     Ok(())
 }
@@ -191,7 +212,9 @@ fn replay(trace: &Trace, config: Policy, method: Method) -> MethodReport {
                     "ground_truth_unknown",
                 );
             }
-            if truth == State::Online && label.state == State::Offline {
+            if label.state == State::Offline
+                && (truth == State::Online || window_at(trace, at).is_some())
+            {
                 pending = Some(at);
             }
             truth = label.state;
@@ -265,13 +288,42 @@ fn replay(trace: &Trace, config: Policy, method: Method) -> MethodReport {
         true,
         "trace_end",
     );
-    let detection = summarize(departures.iter());
+    let mut exact_departures = Vec::new();
+    let mut bounded_departures = Vec::new();
+    for departure in departures {
+        if let Some(window) = window_at(trace, departure.at_ms) {
+            let delay_from_departure_ms = match departure.outcome {
+                Detection::Detected { detected_at_ms, .. } => Some(DelayBounds {
+                    minimum: detected_at_ms - window.latest_ms,
+                    maximum: detected_at_ms - window.earliest_ms,
+                }),
+                _ => None,
+            };
+            bounded_departures.push(BoundedDeparture {
+                window,
+                outcome_after_latest: departure.outcome,
+                delay_from_departure_ms,
+            });
+        } else {
+            exact_departures.push(departure);
+        }
+    }
+    let detection = summarize(&exact_departures);
     MethodReport {
         method,
         metrics,
-        departures,
+        departures: exact_departures,
         detection,
+        bounded_departures,
     }
+}
+
+fn window_at(trace: &Trace, latest_ms: u64) -> Option<departure_windows::DepartureWindow> {
+    trace
+        .departure_windows
+        .binary_search_by_key(&latest_ms, |window| window.latest_ms)
+        .ok()
+        .map(|index| trace.departure_windows[index])
 }
 
 fn finish_departure(

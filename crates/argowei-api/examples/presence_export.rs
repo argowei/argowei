@@ -8,6 +8,10 @@ use chrono::{DateTime, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
+#[path = "presence_replay/windows.rs"]
+mod departure_windows;
+use departure_windows::{DepartureWindow, Label, State};
+
 #[cfg(test)]
 #[path = "presence_replay/mod.rs"]
 mod presence_replay;
@@ -50,21 +54,22 @@ struct Window {
     start: DateTime<Utc>,
     end: DateTime<Utc>,
     ground_truth: Vec<ReferenceLabel>,
+    #[serde(default)]
+    departure_windows: Vec<ReferenceDepartureWindow>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReferenceLabel {
     at: DateTime<Utc>,
-    state: LabelState,
+    state: State,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum LabelState {
-    Online,
-    Offline,
-    Unknown,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferenceDepartureWindow {
+    earliest: DateTime<Utc>,
+    latest: DateTime<Utc>,
 }
 
 #[derive(Serialize)]
@@ -82,18 +87,14 @@ struct ReplayTrace {
     duration_ms: u64,
     observations: Vec<Observation>,
     ground_truth: Vec<Label>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    departure_windows: Vec<DepartureWindow>,
 }
 
 #[derive(Serialize)]
 struct Observation {
     at_ms: u64,
     outcome: &'static str,
-}
-
-#[derive(Serialize)]
-struct Label {
-    at_ms: u64,
-    state: LabelState,
 }
 
 #[derive(sqlx::FromRow)]
@@ -148,9 +149,26 @@ fn exact_reference_time(at: DateTime<Utc>) -> Result<(), String> {
     Ok(())
 }
 
+fn windows(window: &Window, labels: &[Label]) -> Result<Vec<DepartureWindow>, String> {
+    let mut result = Vec::with_capacity(window.departure_windows.len());
+    for departure in &window.departure_windows {
+        exact_reference_time(departure.earliest)?;
+        exact_reference_time(departure.latest)?;
+        result.push(DepartureWindow {
+            earliest_ms: offset(departure.earliest, window.start, window.end)?,
+            latest_ms: offset(departure.latest, window.start, window.end)?,
+        });
+    }
+    departure_windows::validate(&result, labels)?;
+    Ok(result)
+}
+
 async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
-    if study.schema_version != 1 || study.dataset.kind != "lab" || study.traces.is_empty() {
-        return Err("expected schema_version 1, dataset.kind lab and nonempty traces".into());
+    if !matches!(study.schema_version, 1 | 2)
+        || study.dataset.kind != "lab"
+        || study.traces.is_empty()
+    {
+        return Err("expected schema_version 1 or 2, dataset.kind lab and nonempty traces".into());
     }
     if study.policy.offline_after_missed_scans == 0 {
         return Err("offline_after_missed_scans must be positive".into());
@@ -212,6 +230,10 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
             ));
         }
         let ground_truth = labels(&window)?;
+        if study.schema_version < 2 && !window.departure_windows.is_empty() {
+            return Err("departure windows require study schema_version 2".into());
+        }
+        let departure_windows = windows(&window, &ground_truth)?;
         let mac = window.mac_address.to_ascii_lowercase();
         let known: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM devices WHERE mac_address = $1)")
@@ -322,13 +344,14 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
             duration_ms,
             observations,
             ground_truth,
+            departure_windows,
         });
     }
     tx.commit()
         .await
         .map_err(|e| format!("cannot finish export snapshot: {e}"))?;
     Ok(ReplayInput {
-        schema_version: 2,
+        schema_version: study.schema_version + 1,
         dataset: study.dataset,
         policy: study.policy,
         traces,
@@ -507,16 +530,27 @@ mod tests {
         let artifact =
             super::presence_reference::convert_json(&serde_json::to_vec(&reference).unwrap())
                 .unwrap();
-        study["traces"][0]["ground_truth"] =
-            serde_json::to_value(artifact).unwrap()["ground_truth"].clone();
+        let artifact = serde_json::to_value(artifact).unwrap();
+        study["schema_version"] = serde_json::json!(2);
+        study["traces"][0]["ground_truth"] = artifact["ground_truth"].clone();
+        study["traces"][0]["departure_windows"] = artifact["departure_windows"].clone();
+        let mut legacy = study.clone();
+        legacy["schema_version"] = serde_json::json!(1);
+        assert!(export_error(&db, legacy)
+            .await
+            .contains("study schema_version 2"));
         let output = export(&db, serde_json::from_value(study).unwrap())
             .await
             .unwrap();
+        assert_eq!(output.schema_version, 3);
+        let window = output.traces[0].departure_windows[0];
+        assert_eq!((window.earliest_ms, window.latest_ms), (238000, 242000));
         let report = presence_replay::replay_json(&serde_json::to_vec(&output).unwrap()).unwrap();
         let value = serde_json::to_value(report).unwrap();
         for method in value["aggregate"].as_array().unwrap() {
             assert_eq!(method["metrics"]["confusion"]["unlabeled_ms"], 4000);
             assert_eq!(method["detection"]["detected"], 0);
+            assert_eq!(method["bounded_detection"]["departures"], 1);
         }
     }
 
@@ -611,7 +645,7 @@ mod tests {
         study["dataset"]["kind"] = serde_json::json!("synthetic");
         assert!(export_error(&db, study)
             .await
-            .contains("schema_version 1, dataset.kind lab"));
+            .contains("schema_version 1 or 2, dataset.kind lab"));
     }
 
     #[sqlx::test(migrations = "../../migrations")]

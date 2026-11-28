@@ -43,19 +43,22 @@ replied twice after the interface came up. The reference brackets left
 0.450 seconds unlabeled. Before the first reply, the prediction was unknown
 for 1.858 seconds of known online time.
 
-| Policy | Online but predicted offline | Offline but predicted online |
-| --- | ---: | ---: |
-| Three misses and 90 seconds | 1.536 s | 76.513 s |
-| 90 seconds only | 1.536 s | 76.513 s |
-| Three misses only | 1.536 s | 76.513 s |
-| One miss | 1.536 s | 16.508 s |
+| Policy | Online but predicted offline | Offline but predicted online | Bounded delay to confirmed offline prediction |
+| --- | ---: | ---: | ---: |
+| Three misses and 90 seconds | 1.536 s | 76.513 s | 76.513–76.749 s |
+| 90 seconds only | 1.536 s | 76.513 s | 76.513–76.749 s |
+| Three misses only | 1.536 s | 76.513 s | 76.513–76.749 s |
+| One miss | 1.536 s | 16.508 s | 16.508–16.744 s |
 
 The three stricter policies triggered at the same scan in this trace. The
 [replay report](evidence/presence-bridge-replay-report.json) includes the full
-confusion durations. The current replay counts only exact, adjacent online to
-offline labels as departures. The unknown interval around the down command
-therefore leaves departure latency unevaluated. A virtual link toggle cannot
-measure sleeping Wi-Fi behavior, physical device presence, or field accuracy.
+confusion durations. The independent down command brackets one departure
+between 44.997 and 45.233 seconds after study start. The delay bounds use
+that complete window and the first offline prediction at or after its end.
+Each method has one bounded outcome, and the exact-delay quantiles have no
+observations. A virtual link toggle measures administrative link state for
+this setup. Sleeping Wi-Fi behavior, physical-device presence and field
+accuracy require separate evidence.
 
 ## Reproduce
 

@@ -114,6 +114,11 @@ jobs:
                "state": label["state"]}
               for label in labels["ground_truth"]
           ]
+          assert trace["departure_windows"] == [
+              {f"{edge}_ms": (datetime.fromisoformat(window[edge]) - origin) // millisecond
+               for edge in ("earliest", "latest")}
+              for window in labels["departure_windows"]
+          ]
           PY
           cargo run --locked -q -p argowei-api --example presence_replay -- "$prefix-replay-input.json" \
             | diff -u "$prefix-replay-report.json" -

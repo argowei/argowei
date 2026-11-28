@@ -133,10 +133,11 @@ def capture(output, image):
         write_json(reference, make_reference(start, end, events, log))
         labels = output / "reference-labels.json"
         example("presence_reference", reference, labels)
+        reference_artifact = json.loads(labels.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory(prefix="argowei-private-study-") as private:
             study = Path(private) / "study.json"
             write_json(study, {
-                "schema_version": 1,
+                "schema_version": 2,
                 "dataset": {
                     "id": "docker-bridge-veth-1", "kind": "lab",
                     "description": "One BusyBox container on an isolated Docker bridge",
@@ -146,7 +147,8 @@ def capture(output, image):
                 "traces": [{
                     "device_id": "bridge-target", "mac_address": mac, "interface": "eth0",
                     "start": iso(start), "end": iso(end),
-                    "ground_truth": json.loads(labels.read_text(encoding="utf-8"))["ground_truth"],
+                    "ground_truth": reference_artifact["ground_truth"],
+                    "departure_windows": reference_artifact.get("departure_windows", []),
                 }],
             })
             env = dict(os.environ, DATABASE_URL=f"postgres://argowei:bridge-lab@{db_address}:5432/argowei")
