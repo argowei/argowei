@@ -1,0 +1,7 @@
+services:
+  backend:
+    build: !reset null
+    image: ghcr.io/argowei/argowei-api:${ARGOWEI_IMAGE_TAG:?set ARGOWEI_IMAGE_TAG to a release tag}
+  frontend:
+    build: !reset null
+    image: ghcr.io/argowei/argowei-dashboard:${ARGOWEI_IMAGE_TAG:?set ARGOWEI_IMAGE_TAG to a release tag}
