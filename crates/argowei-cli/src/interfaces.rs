@@ -12,9 +12,19 @@ pub fn run() -> io::Result<()> {
 }
 
 fn read_linux_network_interfaces(sys_class_net: &Path) -> io::Result<Vec<NetworkInterface>> {
+    let entries = fs::read_dir(sys_class_net).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "interface discovery requires Linux sysfs at /sys/class/net (see docs/DEPLOYMENT.md)",
+            )
+        } else {
+            error
+        }
+    })?;
     let mut interfaces = Vec::new();
 
-    for entry in fs::read_dir(sys_class_net)? {
+    for entry in entries {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = entry.path();
@@ -112,6 +122,16 @@ mod tests {
         assert_eq!(interfaces[0].kind, NetworkInterfaceKind::Loopback);
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reports_error_for_missing_sysfs_directory() {
+        let root = temp_sysfs_root("missing");
+        let error = read_linux_network_interfaces(&root.join("net")).unwrap_err();
+        fs::remove_dir_all(root).unwrap();
+
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(error.to_string().contains("requires Linux sysfs"));
     }
 
     fn temp_sysfs_root(label: &str) -> std::path::PathBuf {

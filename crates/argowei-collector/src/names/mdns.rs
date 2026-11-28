@@ -66,9 +66,9 @@ impl HostnameResolver for MdnsResolver {
 fn clean(name: &str, target: &Target) -> Option<String> {
     let trimmed = name.trim_end_matches('.');
     let host = trimmed
-        .strip_suffix(".local")
-        .or_else(|| trimmed.strip_suffix(".LOCAL"))
-        .unwrap_or(trimmed);
+        .rsplit_once('.')
+        .filter(|(_, domain)| domain.eq_ignore_ascii_case("local"))
+        .map_or(trimmed, |(host, _)| host);
     sanitize_name(host, Some(target.ip))
 }
 
@@ -90,6 +90,14 @@ mod tests {
             Some("annas-iphone")
         );
         assert_eq!(
+            clean("annas-iphone.Local", &t).as_deref(),
+            Some("annas-iphone")
+        );
+        assert_eq!(
+            clean("annas-iphone.LOCAL", &t).as_deref(),
+            Some("annas-iphone")
+        );
+        assert_eq!(
             clean("printer.example.lan", &t).as_deref(),
             Some("printer.example.lan")
         );
@@ -102,6 +110,14 @@ mod tests {
         assert_eq!(clean("localhost.local", &t), None);
         assert_eq!(clean("192-168-1-5.local", &t), None);
         assert_eq!(clean(".local", &t), None);
+    }
+
+    #[test]
+    fn keeps_utf8_hostnames_with_or_without_the_local_suffix() {
+        let t = target("192.168.1.5");
+
+        assert_eq!(clean("Büro.LoCaL.", &t).as_deref(), Some("Büro"));
+        assert_eq!(clean("Bürolan", &t).as_deref(), Some("Bürolan"));
     }
 
     #[test]
