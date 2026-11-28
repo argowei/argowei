@@ -470,6 +470,29 @@ Linux amd64 and arm64 dependency graph and `npm audit --audit-level=high`
 in `frontend/`. The [Cargo audit configuration](../deny.toml) records the
 temporary exception for Chrono's maintenance advisory.
 
+## Test coverage
+
+The Backend and Frontend GitHub Actions runs upload `backend-coverage` and
+`frontend-coverage` artifacts. Each contains an HTML report for inspecting
+individual lines and an `lcov.info` file for other tools. Backend coverage
+includes the PostgreSQL integration tests. Frontend coverage includes
+application TypeScript, including files that the tests do not import, and
+excludes specs and test helpers. The presence examples and their experiment
+artifacts are checked in separate steps.
+
+To produce the reports locally, install `cargo-llvm-cov` and the Rust
+`llvm-tools` component and set `DATABASE_URL` for the test database as above.
+Use Node.js 24 for the frontend report.
+
+```bash
+cargo llvm-cov --workspace --locked --lcov --output-path target/coverage/lcov.info
+cargo llvm-cov report --locked --html --output-dir target/coverage
+(cd frontend && npm ci && npm test -- --watch=false --coverage)
+```
+
+Open `target/coverage/html/index.html` for Rust and
+`frontend/coverage/frontend/index.html` for Angular.
+
 ## Database migrations
 
 Schema changes are plain SQL files in `migrations/`, embedded in the API

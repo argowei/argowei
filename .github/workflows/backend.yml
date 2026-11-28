@@ -65,7 +65,12 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          components: rustfmt, clippy
+          components: rustfmt, clippy, llvm-tools
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-llvm-cov@0.9.2
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -73,8 +78,19 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Test
-        run: cargo test --workspace --locked
+      - name: Test and measure coverage
+        run: |
+          cargo llvm-cov --workspace --locked --lcov --output-path target/coverage/lcov.info
+          cargo llvm-cov report --locked --html --output-dir target/coverage
+          test -s target/coverage/html/index.html
+          test -s target/coverage/lcov.info
+
+      - name: Upload backend coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: backend-coverage
+          path: target/coverage/
+          if-no-files-found: error
 
       - name: Verify presence evaluation
         run: |
