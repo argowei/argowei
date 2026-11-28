@@ -73,6 +73,31 @@ Linux amd64 and arm64 runners. It checks the built image architecture, startup
 with PostgreSQL, and frontend routing through the API proxy.
 
 Set a unique PostgreSQL password in `.env` before a persistent deployment.
+Use a published release or build from a source checkout.
+
+### Deploy published images
+
+Check out the source for the desired [release](https://github.com/argowei/argowei/releases)
+and set `ARGOWEI_IMAGE_TAG` in `.env` to that release's exact tag, including
+the leading `v`. The release override selects the matching GHCR images and
+removes their build definitions. It uses the same database, network settings
+and volumes as the source build.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.release.yml pull
+docker compose -f docker-compose.yml -f docker-compose.release.yml up -d --no-build
+```
+
+Release tags on application `main` must match the stable version in
+`Cargo.toml`. The [release workflow](../.github/workflows/container-release.yml)
+builds Linux amd64 and arm64 images, attaches SBOM and build provenance,
+and publishes release notes after both images are built and attested.
+Run the same workflow manually for a build-only verification. Use immutable
+image digests when recording the exact deployment studied in an experiment.
+The first publication may require setting package visibility in GHCR.
+
+### Build from source
+
 For a local, disposable lab setup:
 
 ```bash
