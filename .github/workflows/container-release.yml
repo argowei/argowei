@@ -4,10 +4,10 @@ on:
   pull_request:
     paths:
       - ".github/workflows/container-release.yml"
+      - "scripts/container-release.sh"
       - "docker-compose.release.yml"
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -19,7 +19,7 @@ defaults:
 
 concurrency:
   group: container-release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   version:
@@ -57,52 +57,37 @@ jobs:
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
 
   images:
-    name: Build ${{ matrix.image }} (amd64 and arm64)
+    name: Build ${{ matrix.image.name }} (${{ matrix.platform.arch }})
     needs: version
-    runs-on: ubuntu-24.04
-    timeout-minutes: 55
-    permissions:
-      contents: read
-      packages: write
-      attestations: write
-      id-token: write
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - image: argowei-api
+        image:
+          - name: argowei-api
             context: .
             dockerfile: crates/argowei-api/Dockerfile
-          - image: argowei-dashboard
+          - name: argowei-dashboard
             context: frontend
             dockerfile: frontend/Dockerfile
-    env:
-      IMAGE: ghcr.io/argowei/${{ matrix.image }}
+        platform:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-        with:
-          platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451bdcaac09fe2b3d7ede0b7038 # v4
-      - name: Sign in to GHCR
-        if: github.event_name == 'push'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build image
-        id: build
+      - name: Build OCI archive
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name == 'push' }}
-          outputs: ${{ github.event_name != 'push' && 'type=oci,dest=/tmp/argowei-image.tar' || '' }}
-          tags: ${{ env.IMAGE }}:${{ needs.version.outputs.tag }}
+          context: ${{ matrix.image.context }}
+          file: ${{ matrix.image.dockerfile }}
+          platforms: linux/${{ matrix.platform.arch }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.tar
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -110,36 +95,112 @@ jobs:
             org.opencontainers.image.licenses=MIT
           sbom: true
           provenance: mode=min
-          cache-from: type=gha,scope=release-${{ matrix.image }}
-          cache-to: type=gha,mode=max,scope=release-${{ matrix.image }}
-      - name: Check the dry-run image archive
-        if: github.event_name != 'push'
-        run: |
-          tar -xOf /tmp/argowei-image.tar index.json | jq -e '.manifests | length > 0' >/dev/null
-      - name: Sign image build provenance
+          cache-from: type=gha,scope=release-${{ matrix.image.name }}-${{ matrix.platform.arch }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.image.name }}-${{ matrix.platform.arch }}
+      - name: Verify runnable platform and build attestations
+        env:
+          ARCH: ${{ matrix.platform.arch }}
+        run: bash scripts/container-release.sh verify "$RUNNER_TEMP/image.tar" "$ARCH"
+      - name: Store release image archive
         if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.image.name }}-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [version, images]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    outputs:
+      api_digest: ${{ steps.stage.outputs.api_digest }}
+      dashboard_digest: ${{ steps.stage.outputs.dashboard_digest }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check for an existing release
+        id: state
+        run: bash scripts/container-release.sh release-state
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: steps.state.outputs.published == 'false'
+        with:
+          path: ${{ runner.temp }}/release-images
+          pattern: argowei-*
+      - name: Install Skopeo
+        if: steps.state.outputs.published == 'false'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        if: steps.state.outputs.published == 'false'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Stage both multi-platform image indexes
+        id: stage
+        if: steps.state.outputs.published == 'false'
+        run: bash scripts/container-release.sh stage "$RUNNER_TEMP/release-images"
+      - name: Attest API image digest
+        if: steps.state.outputs.published == 'false'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-name: ghcr.io/argowei/argowei-api
+          subject-digest: ${{ steps.stage.outputs.api_digest }}
           push-to-registry: true
+          create-storage-record: false
+      - name: Attest dashboard image digest
+        if: steps.state.outputs.published == 'false'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ghcr.io/argowei/argowei-dashboard
+          subject-digest: ${{ steps.stage.outputs.dashboard_digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Promote both attested indexes
+        if: steps.state.outputs.published == 'false'
+        env:
+          API_DIGEST: ${{ steps.stage.outputs.api_digest }}
+          DASHBOARD_DIGEST: ${{ steps.stage.outputs.dashboard_digest }}
+        run: bash scripts/container-release.sh promote
 
   release:
     if: github.event_name == 'push'
-    needs: [version, images]
+    needs: [version, publish]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.version.outputs.tag }}
+      API_DIGEST: ${{ needs.publish.outputs.api_digest }}
+      DASHBOARD_DIGEST: ${{ needs.publish.outputs.dashboard_digest }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Publish release notes
+        id: state
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          bash scripts/container-release.sh release-state
+          if grep -Fxq 'published=true' "$GITHUB_OUTPUT"; then
             exit 0
           fi
-          notes=$(printf 'Images: `%s` and `%s` (Linux amd64 and arm64).' \
-            "ghcr.io/argowei/argowei-api:$TAG" "ghcr.io/argowei/argowei-dashboard:$TAG")
+          [[ "$API_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$DASHBOARD_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          notes=$(printf 'Linux amd64 and arm64 images\n\n- API: `%s`\n- Dashboard: `%s`\n' \
+            "ghcr.io/argowei/argowei-api@$API_DIGEST" "ghcr.io/argowei/argowei-dashboard@$DASHBOARD_DIGEST")
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
             --notes "$notes"
