@@ -100,11 +100,13 @@ jobs:
         run: |
           umask 077
           backup="$RUNNER_TEMP/argowei-db.dump"
+          source_db=$(docker compose exec -T backend printenv POSTGRES_DB)
+          test -n "$source_db"
           restore_db=argowei_restore
 
           psql_db() {
             docker compose exec -T db sh -ceu '
-              exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${1:-$POSTGRES_DB}"
+              exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$1"
             ' sh "$1"
           }
 
@@ -118,19 +120,19 @@ jobs:
           SQL
           }
 
-          psql_db '' < docs/demo-data.sql
-          source=$(snapshot '')
+          psql_db "$source_db" < docs/demo-data.sql
+          source=$(snapshot "$source_db")
           jq -e '(.devices | length) == 5 and (.addresses | length) == 5 and
             (.migrations | length) > 0 and all(.migrations[]; .success)' <<< "$source" >/dev/null
 
           docker compose exec -T db sh -ceu '
-            exec pg_dump --format=custom -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-          ' > "$backup"
+            exec pg_dump --format=custom -U "$POSTGRES_USER" -d "$1"
+          ' sh "$source_db" > "$backup"
           docker compose exec -T db sh -ceu '
-            test "$1" != "$POSTGRES_DB"
-            createdb --template=template0 -U "$POSTGRES_USER" -- "$1"
-            exec pg_restore --single-transaction --no-owner --no-privileges -U "$POSTGRES_USER" -d "$1"
-          ' sh "$restore_db" < "$backup"
+            test "$2" != "$1"
+            createdb --template=template0 -U "$POSTGRES_USER" -- "$2"
+            exec pg_restore --single-transaction --no-owner --no-privileges -U "$POSTGRES_USER" -d "$2"
+          ' sh "$source_db" "$restore_db" < "$backup"
 
           restored=$(snapshot "$restore_db")
           test "$source" = "$restored"
