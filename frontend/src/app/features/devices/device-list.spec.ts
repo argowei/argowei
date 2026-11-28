@@ -99,6 +99,52 @@ describe('DeviceList', () => {
     expect(r.el.textContent).toContain('3 of 3');
   });
 
+  it('downloads only the visible devices with snapshot metadata and no notes', async () => {
+    const r = await render([tv, { ...printer, notes: 'private note' }, phone]);
+    choose(r, '#status', 'online');
+    const create = vi.fn<(data: Blob) => string>().mockReturnValue('blob:argowei-inventory');
+    const revoke = vi.fn();
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static override createObjectURL = create;
+        static override revokeObjectURL = revoke;
+      },
+    );
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockReturnValue(undefined);
+
+    try {
+      r.el.querySelector<HTMLButtonElement>('.export')!.click();
+      expect(click).toHaveBeenCalledOnce();
+      expect((click.mock.instances[0] as HTMLAnchorElement).download).toMatch(
+        /^argowei-inventory-\d{4}-\d{2}-\d{2}\.json$/,
+      );
+      const blob = create.mock.calls[0][0];
+      const contents = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(blob);
+      });
+      const data = JSON.parse(contents);
+      expect(data).toMatchObject({
+        schema_version: 1,
+        snapshot_loaded_at: expect.any(String),
+        exported_at: expect.any(String),
+        stale: false,
+        filter: { status: 'online' },
+        sort: { key: 'last_seen', direction: 'desc' },
+        devices: [{ id: printer.id, last_seen: printer.last_seen }, { id: tv.id }],
+      });
+      expect(contents).not.toContain('private note');
+      await sleep();
+      expect(revoke).toHaveBeenCalledWith('blob:argowei-inventory');
+    } finally {
+      vi.unstubAllGlobals();
+      click.mockRestore();
+    }
+  });
+
   it('shows the device type in its own column', async () => {
     const r = await render();
     const types = Array.from(r.el.querySelectorAll('tbody td.col-type')).map((td) =>
