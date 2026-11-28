@@ -98,6 +98,14 @@ The first publication may require setting package visibility in GHCR.
 
 ### Build from source
 
+The API and dashboard Dockerfiles pin their base images by multi-platform
+index digest. To refresh a base, inspect the tag with
+`docker buildx imagetools inspect IMAGE:TAG`, verify the index includes both
+Linux `amd64` and `arm64`, and update the digest in the Dockerfile. The Docker
+CI workflow builds and smoke-tests both architectures. Debian packages installed
+by the API build still resolve against the configured Debian package repository
+at build time.
+
 For a local, disposable lab setup:
 
 ```bash
