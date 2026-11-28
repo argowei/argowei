@@ -27,8 +27,17 @@ permissions:
 
 jobs:
   compose:
-    name: Compose build
-    runs-on: ubuntu-latest
+    name: Compose smoke test (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Checkout
@@ -41,9 +50,20 @@ jobs:
         run: docker compose build
 
       - name: Smoke-test the served frontend and API proxy
+        env:
+          EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           docker compose up -d --no-build
           base=http://localhost:4200
+
+          for service in backend frontend; do
+            image_id=$(docker compose images --quiet "$service")
+            actual=$(docker image inspect --format '{{.Architecture}}' "$image_id")
+            if [ "$actual" != "$EXPECTED_ARCHITECTURE" ]; then
+              echo "$service built for $actual; expected $EXPECTED_ARCHITECTURE" >&2
+              exit 1
+            fi
+          done
 
           healthy=false
           for attempt in $(seq 1 30); do
@@ -56,11 +76,14 @@ jobs:
           "$healthy" || { echo "API did not become healthy behind the proxy" >&2; exit 1; }
 
           curl --fail --silent --show-error "$base/api" | grep -q '"name":"Argowei API"'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$base/api/discovery/status")" = 401
 
           # The app entry point is served for the root and for deep links.
           curl --fail --silent --show-error "$base/" -o /tmp/argowei-index.html
           curl --fail --silent --show-error "$base/devices/123" -o /tmp/argowei-deep-link.html
           cmp /tmp/argowei-index.html /tmp/argowei-deep-link.html
+          curl --fail --silent --show-error "$base/discovery" -o /tmp/argowei-discovery.html
+          cmp /tmp/argowei-index.html /tmp/argowei-discovery.html
           grep -q '<title>Argowei</title>' /tmp/argowei-index.html
 
           # Fingerprinted bundles are cached, the entry point is revalidated,
