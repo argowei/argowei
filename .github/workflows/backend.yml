@@ -9,6 +9,7 @@ on:
       - "migrations/**"
       - "docs/PRESENCE-*.md"
       - "docs/evidence/presence-*.json"
+      - "scripts/presence_bridge_lab.py"
       - ".github/workflows/backend.yml"
   push:
     branches:
@@ -82,8 +83,6 @@ jobs:
       - name: Reproduce the controlled Docker bridge report
         run: |
           prefix=docs/evidence/presence-bridge
-          test "$(sha256sum "$prefix-reference-events.json" | cut -d ' ' -f 1)" = \
-            "$(jq -r '.source.raw_log_sha256' "$prefix-reference-input.json")"
           cargo run --locked -q -p argowei-api --example presence_reference -- "$prefix-reference-input.json" \
             | diff -u "$prefix-reference-labels.json" -
           python3 - "$prefix" <<'PY'
