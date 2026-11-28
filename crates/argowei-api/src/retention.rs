@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgPool, PgTransaction};
 
 use crate::audit::{self, AuditEntry, Outcome};
 
@@ -16,6 +16,35 @@ const ELIGIBLE_SCANS: &str = "SELECT s.id, s.interface, s.scanned_at FROM discov
     AND NOT EXISTS ( \
       SELECT 1 FROM devices d WHERE d.is_online AND d.last_seen_interface = s.interface \
         AND d.last_seen < s.scanned_at)";
+
+// These transaction-level locks coordinate cleanup with concurrent completed
+// scans, including scans that move a device between interfaces.
+const CLEANUP_LOCK: i64 = 0x0061_7267_6f77_6569;
+
+pub(crate) async fn guard_scan(
+    tx: &mut PgTransaction<'_>,
+    interface: &str,
+    at: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(CLEANUP_LOCK)
+        .execute(&mut **tx)
+        .await?;
+    let pruned: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM discovery_retention \
+         WHERE interface = $1 AND scanned_through >= $2)",
+    )
+    .bind(interface)
+    .bind(at)
+    .fetch_one(&mut **tx)
+    .await?;
+    if pruned {
+        return Err(sqlx::Error::InvalidArgument(
+            "scan timestamp overlaps pruned completed discovery history".into(),
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize, sqlx::FromRow)]
 pub struct DiscoveryCounts {
@@ -68,6 +97,10 @@ async fn prune_batch(
     sqlx::query("SET LOCAL lock_timeout = '2s'")
         .execute(&mut *tx)
         .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(CLEANUP_LOCK)
+        .execute(&mut *tx)
+        .await?;
     let scans: Vec<(i64, String, DateTime<Utc>)> = sqlx::query_as(&format!(
         "{ELIGIBLE_SCANS} ORDER BY s.scanned_at, s.id LIMIT $2 FOR UPDATE OF s SKIP LOCKED"
     ))
@@ -102,23 +135,28 @@ async fn prune_batch(
         .execute(&mut *tx)
         .await?;
 
-    let mut watermarks = BTreeMap::<&str, DateTime<Utc>>::new();
-    let scanned = scans.iter().map(|(_, interface, at)| (interface, at));
-    let attempted = attempts.iter().map(|(interface, at)| (interface, at));
-    for (interface, &at) in scanned.chain(attempted) {
-        watermarks
-            .entry(interface)
-            .and_modify(|through| *through = (*through).max(at))
-            .or_insert(at);
+    let mut watermarks = BTreeMap::<&str, (DateTime<Utc>, Option<DateTime<Utc>>)>::new();
+    for (interface, at) in &attempts {
+        let (through, _) = watermarks.entry(interface).or_insert((*at, None));
+        *through = (*through).max(*at);
     }
-    for (interface, through) in watermarks {
+    for (_, interface, at) in &scans {
+        let (through, scanned_through) =
+            watermarks.entry(interface.as_str()).or_insert((*at, None));
+        *through = (*through).max(*at);
+        *scanned_through = Some(scanned_through.map_or(*at, |seen| seen.max(*at)));
+    }
+    for (interface, (through, scanned_through)) in watermarks {
         sqlx::query(
-            "INSERT INTO discovery_retention (interface, pruned_through) VALUES ($1, $2) \
+            "INSERT INTO discovery_retention (interface, pruned_through, scanned_through) \
+             VALUES ($1, $2, $3) \
              ON CONFLICT (interface) DO UPDATE SET \
-             pruned_through = greatest(discovery_retention.pruned_through, EXCLUDED.pruned_through)",
+             pruned_through = greatest(discovery_retention.pruned_through, EXCLUDED.pruned_through), \
+             scanned_through = greatest(discovery_retention.scanned_through, EXCLUDED.scanned_through)",
         )
         .bind(interface)
         .bind(through)
+        .bind(scanned_through)
         .execute(&mut *tx)
         .await?;
     }

@@ -2,7 +2,9 @@
 -- A research window beginning at or before this timestamp could be incomplete.
 CREATE TABLE discovery_retention (
     interface TEXT PRIMARY KEY,
-    pruned_through TIMESTAMPTZ NOT NULL
+    pruned_through TIMESTAMPTZ NOT NULL,
+    -- Only completed scans can affect live presence's consecutive-miss count.
+    scanned_through TIMESTAMPTZ CHECK (scanned_through <= pruned_through)
 );
 
 CREATE INDEX ix_discovery_scans_retention ON discovery_scans (scanned_at, id);

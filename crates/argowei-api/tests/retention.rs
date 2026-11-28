@@ -66,15 +66,18 @@ async fn cleanup_preserves_live_presence_and_journals_committed_batches(db: PgPo
         DiscoveryCounts::default()
     );
 
-    let watermarks: Vec<(String, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT interface, pruned_through FROM discovery_retention ORDER BY interface",
+    let watermarks: Vec<(String, DateTime<Utc>, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT interface, pruned_through, scanned_through FROM discovery_retention ORDER BY interface",
     )
     .fetch_all(&db)
     .await
     .unwrap();
     assert_eq!(
         watermarks,
-        vec![("eth0".into(), at(5)), ("eth1".into(), at(2))]
+        vec![
+            ("eth0".into(), at(5), Some(at(5))),
+            ("eth1".into(), at(2), None)
+        ]
     );
     let remaining: Vec<DateTime<Utc>> =
         sqlx::query_scalar("SELECT scanned_at FROM discovery_scans ORDER BY scanned_at")
@@ -87,4 +90,58 @@ async fn cleanup_preserves_live_presence_and_journals_committed_batches(db: PgPo
         .await
         .unwrap();
     assert_eq!(next.went_offline, 1);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn stale_replies_after_pruning_cannot_reuse_deleted_miss_history(db: PgPool) {
+    let origin = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
+    let at = |minutes| origin + Duration::minutes(minutes);
+    let policy = PresencePolicy::default();
+    let reply = [ObservedHost {
+        mac: "02:00:00:00:00:01".into(),
+        ip: Ipv4Addr::new(192, 0, 2, 2),
+    }];
+    record_scan(&db, "eth0", &reply, at(0), &policy)
+        .await
+        .unwrap();
+    for minute in [5, 10, 15, 20] {
+        record_scan(&db, "eth0", &[], at(minute), &policy)
+            .await
+            .unwrap();
+    }
+    assert_eq!(prune(&db, at(18), 2).await.unwrap().scans, 4);
+
+    let overlapping = record_scan(&db, "eth0", &reply, at(15), &policy)
+        .await
+        .unwrap_err();
+    assert!(overlapping.to_string().contains("pruned completed"));
+    let delayed = record_scan(&db, "eth1", &reply, at(-1), &policy)
+        .await
+        .unwrap();
+    assert_eq!(delayed.came_online, 0);
+    let current: (bool, DateTime<Utc>, String) =
+        sqlx::query_as("SELECT is_online, last_seen, last_seen_interface FROM devices")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(current, (false, at(0), "eth0".into()));
+
+    let current_reply = record_scan(&db, "eth0", &reply, at(16), &policy)
+        .await
+        .unwrap();
+    assert_eq!(current_reply.came_online, 1);
+    assert_eq!(
+        record_scan(&db, "eth0", &[], at(25), &policy)
+            .await
+            .unwrap()
+            .went_offline,
+        0
+    );
+    assert_eq!(
+        record_scan(&db, "eth0", &[], at(31), &policy)
+            .await
+            .unwrap()
+            .went_offline,
+        1
+    );
 }
