@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "dataset": {
     "id": "docker-bridge-veth-1",
     "kind": "lab",
@@ -65,6 +65,12 @@
         {
           "at_ms": 150212,
           "state": "online"
+        }
+      ],
+      "departure_windows": [
+        {
+          "earliest_ms": 44997,
+          "latest_ms": 45233
         }
       ]
     }

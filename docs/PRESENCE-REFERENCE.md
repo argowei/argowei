@@ -1,7 +1,7 @@
 # Independent reference label conversion
 
 `presence_reference` converts separately recorded state events into the
-`ground_truth` array used by a [lab study](PRESENCE-LAB.md). It is offline,
+`ground_truth` and optional `departure_windows` used by a [lab study](PRESENCE-LAB.md). It is offline,
 deterministic, and requires no database, network access, or system clock.
 This is implemented tooling with synthetic regression tests; no independent
 lab measurements or field accuracy are established by it.
@@ -31,6 +31,11 @@ Explicit `unknown` events represent reference-source loss or excluded periods;
 a later known event is required to resume labeling. Known states are held
 until the next event or study end, so the source must account for all changes
 throughout that period. A single observation cannot establish continued presence.
+
+An uncertain online-to-offline event whose entire time window falls strictly
+inside the study also emits a departure window with `earliest` and `latest`
+timestamps. Both depend on the recorded event and its justified uncertainty.
+Explicit reference gaps and clipped events continue to produce labels only.
 
 ## Input contract (version 1)
 
@@ -90,19 +95,20 @@ cargo test --locked -p argowei-api --example presence_reference
 ```
 
 Use `-` for stdin or `--help` for usage. Invalid input exits 1 with diagnostics
-on stderr. The artifact contains `artifact_version: 1`, SHA-256 of exact input
-bytes, the parsed reference with all provenance and events, and `ground_truth`.
+on stderr. The artifact contains SHA-256 of exact input bytes, the parsed
+reference with all provenance and events, and `ground_truth`. Artifacts with
+`departure_windows` use version 2. Other artifacts use version 1.
 The example produces online at start, unknown at `12:00:04.900Z`, and offline
 at `12:00:05.300Z`.
 
-Copy only `ground_truth` into the study trace with matching `device_id`, `start`
-and `end`. Retain the full artifact, original input, raw log, alignment evidence,
+Copy `ground_truth` and any `departure_windows` into the study trace with
+matching `device_id`, `start` and `end`. Retain the full artifact, original input, raw log, alignment evidence,
 study, export and replay report. Record its input hash in the study's
 `dataset.ground_truth_source`. Run the existing export and replay commands in
 the lab protocol. Synthetic labels cannot establish a lab study.
-Unknown windows exclude correctness claims and break observed departures;
-the existing replay does not estimate latency bounds for uncertain departures.
-Report unlabeled duration alongside errors and censored outcomes.
+Unknown windows remain unlabeled for duration metrics. The replay reports
+latency bounds separately for confirmed departure windows. Report unlabeled
+duration alongside errors and censored outcomes.
 
 ## Timing sources and limits
 

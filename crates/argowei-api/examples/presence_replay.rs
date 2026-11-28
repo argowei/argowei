@@ -12,6 +12,9 @@ use sha2::{Digest, Sha256};
 #[path = "presence_replay/mod.rs"]
 mod presence_replay;
 
+#[path = "presence_replay/windows.rs"]
+mod departure_windows;
+
 const HELP: &str = "Usage: presence_replay <trace.json|->
 
 Compare the production presence policy and three baselines on one dataset.

@@ -19,7 +19,7 @@ fn main() -> ExitCode {
 
 fn run(args: Vec<OsString>) -> Result<(), String> {
     if args.len() == 1 && matches!(args[0].to_str(), Some("--help" | "-h")) {
-        return writeln!(io::stdout().lock(), "Usage: presence_reference <reference.json|->\n\nOffline conversion of independent reference events with explicit clock bounds.\nCopy artifact ground_truth into the matching study trace; keep the full artifact.\nContract and limitations: docs/PRESENCE-REFERENCE.md")
+        return writeln!(io::stdout().lock(), "Usage: presence_reference <reference.json|->\n\nOffline conversion of independent reference events with explicit clock bounds.\nCopy the artifact's ground_truth and any departure_windows into the matching study trace.\nKeep the full artifact. Contract and limitations: docs/PRESENCE-REFERENCE.md")
             .map_err(|e| e.to_string());
     }
     if args.len() != 1 {

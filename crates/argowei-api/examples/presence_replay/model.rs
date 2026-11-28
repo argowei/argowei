@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::departure_windows::{DepartureWindow, Label};
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Input {
@@ -53,6 +55,8 @@ pub(super) struct Trace {
     pub duration_ms: u64,
     pub observations: Vec<Observation>,
     pub ground_truth: Vec<Label>,
+    #[serde(default)]
+    pub departure_windows: Vec<DepartureWindow>,
 }
 
 #[derive(Deserialize)]
@@ -69,21 +73,6 @@ pub(super) enum Outcome {
     Miss,
     Failed,
     Skipped,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Label {
-    pub at_ms: u64,
-    pub state: State,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum State {
-    Online,
-    Offline,
-    Unknown,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -108,7 +97,7 @@ pub struct Report {
     pub(super) schema_version: u32,
     pub(super) dataset: Dataset,
     pub(super) policy: Policy,
-    pub(super) methodology: &'static str,
+    pub(super) methodology: String,
     pub(super) traces: Vec<TraceReport>,
     pub(super) aggregate: Vec<AggregateReport>,
 }
@@ -127,6 +116,8 @@ pub(super) struct MethodReport {
     pub metrics: Metrics,
     pub departures: Vec<Departure>,
     pub detection: DetectionSummary,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bounded_departures: Vec<BoundedDeparture>,
 }
 
 #[derive(Serialize)]
@@ -135,6 +126,8 @@ pub(super) struct AggregateReport {
     pub trace_count: usize,
     pub metrics: Metrics,
     pub detection: DetectionSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounded_detection: Option<BoundedDetectionSummary>,
 }
 
 #[derive(Default, Serialize)]
@@ -167,6 +160,29 @@ pub(super) struct Departure {
     pub at_ms: u64,
     #[serde(flatten)]
     pub outcome: Detection,
+}
+
+#[derive(Serialize)]
+pub(super) struct BoundedDeparture {
+    #[serde(flatten)]
+    pub window: DepartureWindow,
+    pub outcome_after_latest: Detection,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delay_from_departure_ms: Option<DelayBounds>,
+}
+
+#[derive(Serialize)]
+pub(super) struct DelayBounds {
+    pub minimum: u64,
+    pub maximum: u64,
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct BoundedDetectionSummary {
+    pub departures: usize,
+    pub detected: usize,
+    pub undetected: usize,
+    pub censored: usize,
 }
 
 #[derive(Serialize)]

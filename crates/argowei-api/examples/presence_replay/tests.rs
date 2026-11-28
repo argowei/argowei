@@ -35,6 +35,115 @@ fn run(value: &Value) -> Report {
     replay_json(&serde_json::to_vec(value).unwrap()).unwrap()
 }
 
+fn bounded_input() -> Value {
+    let mut value = input();
+    value["schema_version"] = json!(3);
+    value["traces"][0]["ground_truth"]
+        .as_array_mut()
+        .unwrap()
+        .splice(
+            1..2,
+            [
+                json!({"at_ms": 5000, "state": "unknown"}),
+                json!({"at_ms": 6000, "state": "offline"}),
+            ],
+        );
+    value["traces"][0]["departure_windows"] = json!([
+        {"earliest_ms": 5000, "latest_ms": 6000}
+    ]);
+    value
+}
+
+#[test]
+fn bounded_detection_does_not_enter_exact_delay_quantiles() {
+    let value = bounded_input();
+    let report = run(&value);
+    let production = &report.traces[0].methods[0];
+    assert_eq!(report.schema_version, 3);
+    assert_eq!(production.metrics.confusion.unlabeled_ms, 1000);
+    assert_eq!(production.detection.departures, 1);
+    assert_eq!(production.detection.censored, 1);
+    assert_eq!(production.detection.detected_delay_p50_ms, None);
+    let [departure] = &production.bounded_departures[..] else {
+        panic!("expected one bounded departure");
+    };
+    assert!(matches!(
+        departure.outcome_after_latest,
+        Detection::Detected {
+            detected_at_ms: 18000,
+            delay_ms: 12000
+        }
+    ));
+    let bounds = departure.delay_from_departure_ms.as_ref().unwrap();
+    assert_eq!((bounds.minimum, bounds.maximum), (12000, 13000));
+    let aggregate = report.aggregate[0].bounded_detection.as_ref().unwrap();
+    assert_eq!((aggregate.departures, aggregate.detected), (1, 1));
+}
+
+#[test]
+fn bounded_detection_distinguishes_a_return_from_censoring() {
+    let mut value = bounded_input();
+    value["traces"][0]["ground_truth"][3]["at_ms"] = json!(16000);
+    let report = run(&value);
+    let result = &report.traces[0].methods[0].bounded_departures[0];
+    assert!(matches!(
+        result.outcome_after_latest,
+        Detection::Undetected {
+            returned_at_ms: 16000,
+            observed_for_ms: 10000
+        }
+    ));
+    assert!(result.delay_from_departure_ms.is_none());
+    value["traces"][0]["ground_truth"][3]["state"] = json!("unknown");
+    let report = run(&value);
+    assert!(matches!(
+        report.traces[0].methods[0].bounded_departures[0].outcome_after_latest,
+        Detection::Censored {
+            censored_at_ms: 16000,
+            observed_for_ms: 10000,
+            reason: "ground_truth_unknown"
+        }
+    ));
+}
+
+#[test]
+fn bounded_scoring_starts_at_the_latest_possible_departure() {
+    let mut value = bounded_input();
+    value["traces"][0]["observations"][1]["at_ms"] = json!(5500);
+    let report = run(&value);
+    let result = &report.traces[0].methods[3].bounded_departures[0];
+    assert!(matches!(
+        result.outcome_after_latest,
+        Detection::Detected {
+            detected_at_ms: 6000,
+            delay_ms: 0
+        }
+    ));
+    let bounds = result.delay_from_departure_ms.as_ref().unwrap();
+    assert_eq!((bounds.minimum, bounds.maximum), (0, 1000));
+}
+
+#[test]
+fn arbitrary_reference_gaps_are_never_treated_as_bounded_departures() {
+    let mut value = bounded_input();
+    value["traces"][0]["departure_windows"] = json!([]);
+    assert!(run(&value).traces[0].methods[0]
+        .bounded_departures
+        .is_empty());
+    for windows in [
+        json!([{"earliest_ms": 4999, "latest_ms": 6000}]),
+        json!([{"earliest_ms": 5000, "latest_ms": 5999}]),
+        json!([{"earliest_ms": 6000, "latest_ms": 5000}]),
+        json!([{"earliest_ms": 5000, "latest_ms": 6000}, {"earliest_ms": 5000, "latest_ms": 6000}]),
+    ] {
+        value["traces"][0]["departure_windows"] = windows;
+        assert!(replay_json(&serde_json::to_vec(&value).unwrap()).is_err());
+    }
+    let mut value = bounded_input();
+    value["schema_version"] = json!(2);
+    assert!(replay_json(&serde_json::to_vec(&value).unwrap()).is_err());
+}
+
 #[test]
 fn irregular_intervals_weight_time_and_preserve_every_departure() {
     let report = run(&input());
@@ -257,7 +366,7 @@ fn rejects_ambiguous_unknown_and_out_of_range_inputs() {
         *target = invalid;
         cases.push(value);
     };
-    change(&["schema_version"], json!(3));
+    change(&["schema_version"], json!(4));
     change(&["extra"], json!(true));
     change(&["dataset", "kind"], json!("real"));
     change(&["dataset", "ground_truth_source"], json!("  "));

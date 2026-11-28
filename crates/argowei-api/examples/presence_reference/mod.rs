@@ -56,11 +56,19 @@ struct Label {
 }
 
 #[derive(Serialize)]
+struct DepartureWindow {
+    earliest: DateTime<Utc>,
+    latest: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
 pub struct Artifact {
     artifact_version: u8,
     input_sha256: String,
     reference: Reference,
     ground_truth: Vec<Label>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    departure_windows: Vec<DepartureWindow>,
 }
 
 fn timestamp(at: DateTime<Utc>) -> Result<(), String> {
@@ -103,6 +111,8 @@ pub fn convert_json(bytes: &[u8]) -> Result<Artifact, String> {
         return Err("expected a positive window and nonempty reference events".into());
     }
     let mut boundaries = Vec::new();
+    let mut departure_windows = Vec::new();
+    let mut previous_state = State::Unknown;
     let mut previous_recorded = None;
     let mut previous_latest = None;
     let mut ids = std::collections::HashSet::new();
@@ -128,8 +138,16 @@ pub fn convert_json(bytes: &[u8]) -> Result<Artifact, String> {
         }
         if earliest < latest {
             boundaries.push((earliest, State::Unknown));
+            if previous_state == State::Online
+                && event.state == State::Offline
+                && reference.start < earliest
+                && latest < reference.end
+            {
+                departure_windows.push(DepartureWindow { earliest, latest });
+            }
         }
         boundaries.push((latest, event.state));
+        previous_state = event.state;
         previous_recorded = Some(event.recorded_at);
         previous_latest = Some(latest);
     }
@@ -161,10 +179,11 @@ pub fn convert_json(bytes: &[u8]) -> Result<Artifact, String> {
         });
     }
     Ok(Artifact {
-        artifact_version: 1,
+        artifact_version: if departure_windows.is_empty() { 1 } else { 2 },
         input_sha256: format!("{:x}", Sha256::digest(bytes)),
         reference,
         ground_truth,
+        departure_windows,
     })
 }
 
@@ -248,6 +267,29 @@ mod tests {
         value["start"] = json!("2026-11-08T12:00:00Z");
         value["end"] = json!("2026-11-08T12:00:05.300Z");
         assert_eq!(timeline(&value), vec![(0, State::Unknown)]);
+    }
+
+    #[test]
+    fn emits_only_fully_observed_uncertain_departure_windows() {
+        let mut value = input();
+        let artifact = convert(&value).unwrap();
+        assert_eq!(artifact.artifact_version, 2);
+        let [window] = &artifact.departure_windows[..] else {
+            panic!("expected one bounded departure");
+        };
+        assert_eq!(
+            window.earliest.to_rfc3339(),
+            "2026-11-08T12:00:04.900+00:00"
+        );
+        assert_eq!(window.latest.to_rfc3339(), "2026-11-08T12:00:05.300+00:00");
+        value["events"][0]["state"] = json!("unknown");
+        assert!(convert(&value).unwrap().departure_windows.is_empty());
+        value["events"][0]["state"] = json!("online");
+        value["start"] = json!("2026-11-08T12:00:04.900Z");
+        assert!(convert(&value).unwrap().departure_windows.is_empty());
+        value["start"] = input()["start"].clone();
+        value["end"] = json!("2026-11-08T12:00:05.300Z");
+        assert!(convert(&value).unwrap().departure_windows.is_empty());
     }
 
     #[test]

@@ -42,7 +42,9 @@ remain supported; their uncertainty and completeness still need justification.
 Write a local `study.json` with the following shape. Times are UTC ISO 8601
 timestamps. The `end` boundary is exclusive. The MAC is used only for the
 local database lookup and is omitted from the generated replay file.
-The study file uses schema version 1; the exporter writes replay input version 2.
+Study version 1 exports replay input version 2. Set the study to version 2
+to include `departure_windows` from the reference converter. The exporter
+validates these windows and writes replay input version 3.
 Study boundaries and reference labels must use whole milliseconds without leap
 seconds. Finer precision is rejected so an uncertain reference interval is not
 silently shortened by truncation. Normalize independent logs conservatively
@@ -78,7 +80,7 @@ timing is not represented by replay, and collisions are rejected.
 The example addresses and labels above are illustrative, not a measured
 dataset. Use a private study file for real MAC addresses and sensitive network
 metadata. The exporter validates the study before reading the database: it
-rejects a non-`lab` or non-version-1 study, a non-positive miss threshold, blank
+rejects a non-`lab` study, unsupported schema versions, a non-positive miss threshold, blank
 dataset provenance, a trace whose end does not follow its start, blank or
 duplicate identifiers, missing ground-truth labels, labels that are not strictly
 increasing, and any event outside its half-open trace window. Against the
@@ -103,5 +105,6 @@ Keep the original logs, study file, exported input, report, collector commit,
 scan configuration and clock-alignment notes together. Publish only after
 reviewing identifiers and network details. Report false-offline and
 false-online duration, all departure outcomes, and detected-only latency
-quantiles together. A single homelab dataset supports claims about that
+quantiles together. Include confirmed departure windows and their latency
+bounds when the reference supports them. A single homelab dataset supports claims about that
 setup, not a general device population.
