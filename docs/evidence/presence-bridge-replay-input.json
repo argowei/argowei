@@ -1,0 +1,72 @@
+{
+  "schema_version": 2,
+  "dataset": {
+    "id": "docker-bridge-veth-1",
+    "kind": "lab",
+    "description": "One BusyBox container on an isolated Docker bridge",
+    "ground_truth_source": "Independent administrative link checks; see reference-labels.json"
+  },
+  "policy": {
+    "offline_after_missed_scans": 3,
+    "offline_after_secs": 90
+  },
+  "traces": [
+    {
+      "device_id": "bridge-target",
+      "interface": "eth0",
+      "duration_ms": 210000,
+      "observations": [
+        {
+          "at_ms": 1858,
+          "outcome": "reply"
+        },
+        {
+          "at_ms": 31733,
+          "outcome": "reply"
+        },
+        {
+          "at_ms": 61741,
+          "outcome": "miss"
+        },
+        {
+          "at_ms": 91748,
+          "outcome": "miss"
+        },
+        {
+          "at_ms": 121746,
+          "outcome": "miss"
+        },
+        {
+          "at_ms": 151748,
+          "outcome": "reply"
+        },
+        {
+          "at_ms": 181758,
+          "outcome": "reply"
+        }
+      ],
+      "ground_truth": [
+        {
+          "at_ms": 0,
+          "state": "online"
+        },
+        {
+          "at_ms": 44997,
+          "state": "unknown"
+        },
+        {
+          "at_ms": 45233,
+          "state": "offline"
+        },
+        {
+          "at_ms": 149998,
+          "state": "unknown"
+        },
+        {
+          "at_ms": 150212,
+          "state": "online"
+        }
+      ]
+    }
+  ]
+}

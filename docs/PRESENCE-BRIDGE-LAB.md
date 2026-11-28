@@ -1,0 +1,82 @@
+# Controlled Docker bridge presence experiment
+
+This integration experiment measured production ARP discovery on one virtual
+Linux endpoint. The reference is the target container's administrative link
+state, obtained inside that container independently of the scanner. The
+experiment exercises the observation, persistence, export, and replay path.
+Its scope is one virtual Ethernet interface on one Linux host.
+
+## Protocol
+
+- Start PostgreSQL, the production API image, and a BusyBox target on a new
+  internal Docker bridge. The scanner uses only its bridge interface.
+- Confirm that the target interface has the `UP` flag, start the observation
+  window, bring the target interface down at 45 seconds and up at 150 seconds,
+  and end the window at 210 seconds.
+- Run discovery at 30-second intervals with a one-second response window.
+  Configure the policy to require three misses and 90 seconds of silence.
+- Record the host time immediately before each reference command and after
+  reading the flags. Use the midpoint with a conservative uncertainty that
+  covers the entire bracket and timestamp quantization. The event recorder and
+  API share the host realtime clock. The script compares wall and monotonic
+  elapsed time before export to screen for a net clock step.
+- Stop the scanner, convert reference brackets to known/unknown intervals,
+  and run the database exporter and replay. Keep the MAC lookup in a private,
+  temporary study file. The published observations use a pseudonymous ID.
+
+[Capture metadata](evidence/presence-bridge-capture.json) records the collector
+revision, local image IDs, kernel, Docker version, and planned schedule.
+[Reference events](evidence/presence-bridge-reference-events.json) and
+[converter input](evidence/presence-bridge-reference-input.json) retain the
+measured brackets. The converter emits
+[reference labels](evidence/presence-bridge-reference-labels.json), and the
+exporter records [scan outcomes](evidence/presence-bridge-replay-input.json).
+
+## Observed result
+
+On 2026-11-28, seven scans completed over 210 seconds. The target replied
+twice before the down interval, missed three completed scans during it, and
+replied twice after the interface came up. The reference brackets left
+0.450 seconds unlabeled. Before the first reply, the prediction was unknown
+for 1.858 seconds of known online time.
+
+| Policy | Online but predicted offline | Offline but predicted online |
+| --- | ---: | ---: |
+| Three misses and 90 seconds | 1.536 s | 76.513 s |
+| 90 seconds only | 1.536 s | 76.513 s |
+| Three misses only | 1.536 s | 76.513 s |
+| One miss | 1.536 s | 16.508 s |
+
+The three stricter policies triggered at the same scan in this trace. The
+[replay report](evidence/presence-bridge-replay-report.json) includes the full
+confusion durations. The current replay counts only exact, adjacent online to
+offline labels as departures. The unknown interval around the down command
+therefore leaves departure latency unevaluated. A virtual link toggle cannot
+measure sleeping Wi-Fi behavior, physical device presence, or field accuracy.
+
+## Reproduce
+
+Replay the committed observation without Docker or a test LAN:
+
+```bash
+cargo run --locked -q -p argowei-api --example presence_reference -- \
+  docs/evidence/presence-bridge-reference-input.json \
+  | diff -u docs/evidence/presence-bridge-reference-labels.json -
+cargo run --locked -q -p argowei-api --example presence_replay -- \
+  docs/evidence/presence-bridge-replay-input.json \
+  | diff -u docs/evidence/presence-bridge-replay-report.json -
+```
+
+On a Linux host with a local Docker daemon, Python 3, and Rust/Cargo, record a
+new trial from the repository root:
+
+```bash
+docker build -f crates/argowei-api/Dockerfile -t argowei-bridge-study .
+python3 scripts/presence_bridge_lab.py /tmp/argowei-bridge-study argowei-bridge-study
+```
+
+The recorder creates an internal `198.18.42.0/29` bridge and removes its three
+containers and bridge after export. Pick a free test host if the subnet is
+already allocated. PostgreSQL has no published port; the host exporter uses
+the database container's temporary bridge address. Capture times and image
+digests are specific to the run.

@@ -1,0 +1,25 @@
+{
+  "api_image_id": "sha256:5949698dc06ce708f31712fbed47d84ebb467fb4ca28f6d66e59e8e7cd89b51b",
+  "postgres_image_id": "sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac",
+  "target_image_id": "sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec",
+  "docker_version": "29.9.3",
+  "kernel_release": "7.0.0-44-generic",
+  "source_revision": "502ce848f80a35cd8823fd6a0dd44923a3beeb0a",
+  "scan_interval_secs": 30,
+  "scan_timeout_secs": 1,
+  "states_at_planned_seconds": [
+    [
+      0,
+      "online"
+    ],
+    [
+      45,
+      "offline"
+    ],
+    [
+      150,
+      "online"
+    ]
+  ],
+  "window_secs": 210
+}
