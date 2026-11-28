@@ -24,8 +24,11 @@ Its scope is one virtual Ethernet interface on one Linux host.
   and run the database exporter and replay. Keep the MAC lookup in a private,
   temporary study file. The published observations use a pseudonymous ID.
 
-[Capture metadata](evidence/presence-bridge-capture.json) records the collector
-revision, local image IDs, kernel, Docker version, and planned schedule.
+[Capture metadata](evidence/presence-bridge-capture.json) records the recorder
+checkout, local image IDs, kernel, Docker version, and planned schedule. The
+API image was built from application commit `502ce848f80a35cd8823fd6a0dd44923a3beeb0a`.
+That build had no source-revision label. The recorder records any supplied OCI
+revision label separately from its own checkout.
 [Reference events](evidence/presence-bridge-reference-events.json) and
 [converter input](evidence/presence-bridge-reference-input.json) retain the
 measured brackets. The converter emits
@@ -71,7 +74,8 @@ On a Linux host with a local Docker daemon, Python 3, and Rust/Cargo, record a
 new trial from the repository root:
 
 ```bash
-docker build -f crates/argowei-api/Dockerfile -t argowei-bridge-study .
+docker build -f crates/argowei-api/Dockerfile -t argowei-bridge-study \
+  --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" .
 python3 scripts/presence_bridge_lab.py /tmp/argowei-bridge-study argowei-bridge-study
 ```
 

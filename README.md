@@ -48,8 +48,9 @@ Discovery is disabled until you configure an interface. The [technical reference
 ## Research and reproducibility
 
 Argowei's presence policy infers device state from completed scans and elapsed
-time. The published results characterize the policy on synthetic traces. The
-lab protocol defines how to evaluate it with independent reference labels.
+time. Published evidence includes synthetic traces and a controlled measurement
+on a virtual Ethernet bridge. The lab protocol defines how to evaluate the
+policy with independent reference labels in other environments.
 
 - [Synthetic scenarios](docs/PRESENCE-EVALUATION.md) compare the production rule with three baselines.
 - [Threshold sweep](docs/PRESENCE-SWEEP.md) reports both types of classification error and departure outcomes for the parameter grid.

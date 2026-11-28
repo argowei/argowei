@@ -82,6 +82,7 @@ def capture(output, image):
     prefix = "argowei-bridge-lab-" + uuid.uuid4().hex[:10]
     db, target, scanner = (f"{prefix}-{role}" for role in ("db", "target", "scanner"))
     image_id = run("docker", "image", "inspect", "--format", "{{.Id}}", image)
+    image_config = json.loads(run("docker", "image", "inspect", image_id))[0]["Config"]
     run("docker", "network", "create", "--internal", "--subnet", "198.18.42.0/29", prefix)
     try:
         run("docker", "run", "-d", "--name", db, "--network", prefix, "--network-alias", "lab-db",
@@ -153,11 +154,14 @@ def capture(output, image):
         example("presence_replay", output / "replay-input.json", output / "replay-report.json")
         write_json(output / "capture.json", {
             "api_image_id": image_id,
-            "postgres_image_id": run("docker", "image", "inspect", "--format", "{{.Id}}", "postgres:17-alpine"),
-            "target_image_id": run("docker", "image", "inspect", "--format", "{{.Id}}", "busybox:1.37"),
+            "api_image_revision_label": (image_config.get("Labels") or {}).get(
+                "org.opencontainers.image.revision"
+            ),
+            "postgres_image_id": run("docker", "inspect", "--format", "{{.Image}}", db),
+            "target_image_id": run("docker", "inspect", "--format", "{{.Image}}", target),
             "docker_version": run("docker", "version", "--format", "{{.Server.Version}}"),
             "kernel_release": os.uname().release,
-            "source_revision": run("git", "rev-parse", "HEAD"),
+            "recorder_checkout_revision": run("git", "rev-parse", "HEAD"),
             "scan_interval_secs": 30, "scan_timeout_secs": 1,
             "states_at_planned_seconds": [[0, "online"], [45, "offline"], [150, "online"]],
             "window_secs": 210,
