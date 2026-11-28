@@ -26,6 +26,10 @@ pub(crate) async fn guard_scan(
     interface: &str,
     at: DateTime<Utc>,
 ) -> sqlx::Result<()> {
+    // The watermark must be read in a fresh snapshot after the lock is held.
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut **tx)
+        .await?;
     sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
         .bind(CLEANUP_LOCK)
         .execute(&mut **tx)
@@ -94,6 +98,9 @@ async fn prune_batch(
     limit: i64,
 ) -> sqlx::Result<DiscoveryCounts> {
     let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("SET LOCAL lock_timeout = '2s'")
         .execute(&mut *tx)
         .await?;
