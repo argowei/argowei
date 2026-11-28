@@ -15,22 +15,10 @@
 //! This measures how the rule reacts to that model's failure modes; it is not a
 //! claim about how real devices on a real network behave.
 //!
-//! Two costs are counted per setting, and they trade off against each other:
-//! a *false offline* (the device was present and the rule said offline) and
-//! *detection delay* (minutes from a device actually leaving until the rule
-//! says so). Lowering one raises the other, so no setting is best at both; the
-//! report marks the settings that are Pareto-optimal, meaning no other setting
-//! is at least as good on both costs and strictly better on one.
-//!
-//! Two results are worth reading off the report. The shipped thresholds cut
-//! false offline reports roughly twelvefold against reporting on a single
-//! missed reply, at the cost of several minutes of delay, which is the
-//! trade-off the rule exists to make. They are also *redundant* at this scan
-//! interval: three missed scans five minutes apart already span the fifteen
-//! minutes the second threshold asks for, so it never binds here and the cell
-//! costs exactly what `(3, 0)` costs. That is a property of this model's
-//! five-minute cadence, not an argument for removing the threshold, which
-//! still guards deployments that scan far more often or pause between scans.
+//! The Pareto front compares false-offline and missed-offline scan points.
+//! Both counts cover the same completed scans for every setting. Departure
+//! outcomes and delay among detected departures describe a separate trade-off;
+//! a delay mean alone only covers departures the policy detected.
 //!
 //! No sockets, database, or wall clock. The seed is fixed, so the JSON report is
 //! byte-identical across runs and machines.
@@ -81,7 +69,8 @@ struct Step {
 /// assumption the conclusions are most exposed to.
 fn generate_trace(rng: &mut StdRng, sleep_miss_rate: f64) -> Vec<Step> {
     let mut steps = Vec::with_capacity(STEPS_PER_TRACE);
-    // Start present, so every trace has a last-seen time before it can leave.
+    // Condition the experiment on a device already in the inventory. Sample
+    // every step with the same random stream and fix the initial observation.
     let mut present = true;
     for index in 0..STEPS_PER_TRACE {
         let minute = index as i64 * SCAN_INTERVAL_MIN;
@@ -91,8 +80,8 @@ fn generate_trace(rng: &mut StdRng, sleep_miss_rate: f64) -> Vec<Step> {
         let replied = completed && present && !rng.gen_bool(sleep_miss_rate);
         steps.push(Step {
             minute,
-            completed,
-            replied,
+            completed: index == 0 || completed,
+            replied: index == 0 || replied,
             truly_online: present,
         });
         // Transition after the observation, so the label matches this scan.
@@ -117,6 +106,8 @@ struct Counters {
     detections: u64,
     /// Departures the rule never reported before the device returned.
     undetected_departures: u64,
+    /// Departures still unreported when observation ended.
+    censored_departures: u64,
 }
 
 /// Run one threshold setting over one trace, accumulating into `counters`.
@@ -141,8 +132,11 @@ fn run_trace(
                     counters.undetected_departures += 1;
                     departed_at = None;
                 }
-            } else {
+            } else if online {
                 departed_at = Some(step.minute);
+            } else {
+                // The offline prediction already holds at the transition.
+                counters.detections += 1;
             }
             was_online = step.truly_online;
         }
@@ -177,8 +171,7 @@ fn run_trace(
         }
     }
     if departed_at.is_some() {
-        // Still unreported when the trace ended.
-        counters.undetected_departures += 1;
+        counters.censored_departures += 1;
     }
 }
 
@@ -195,7 +188,8 @@ struct Cell {
     missed_offline: u64,
     detected_departures: u64,
     undetected_departures: u64,
-    /// Mean minutes from an actual departure to the first offline report.
+    censored_departures: u64,
+    /// Mean minutes for detected departures only.
     mean_detection_delay_minutes: Option<f64>,
     /// No other cell is at least as good on both costs and better on one.
     pareto_optimal: bool,
@@ -247,76 +241,41 @@ fn sweep_at(sleep_miss_rate: f64) -> Vec<Cell> {
                 missed_offline: counters.missed_offline,
                 detected_departures: counters.detections,
                 undetected_departures: counters.undetected_departures,
+                censored_departures: counters.censored_departures,
                 mean_detection_delay_minutes: delay,
                 pareto_optimal: false,
                 redundant_threshold: false,
             });
         }
     }
-    mark_redundant(&mut cells);
-    mark_pareto(&mut cells);
+    mark_front(&mut cells);
     cells
 }
 
-/// Both thresholds must hold, so whichever binds later decides alone: raising
-/// the other one changes nothing. A cell is redundant when a setting that is no
-/// stricter in either threshold reaches exactly the same costs, which means the
-/// extra strictness buys nothing. Only the loosest member of such a tie group
-/// stays, so the Pareto front lists each distinct trade-off once.
-fn mark_redundant(cells: &mut [Cell]) {
-    let snapshot: Vec<(u32, i64, f64, Option<f64>)> = cells
+fn dominates<A: Ord, B: Ord>(candidate: (A, B), reference: (A, B)) -> bool {
+    candidate.0 <= reference.0 && candidate.1 <= reference.1 && candidate != reference
+}
+
+/// Compare exact error counts over the shared scan points. A looser policy
+/// with equal error counts makes a stricter cell redundant on these metrics.
+fn mark_front(cells: &mut [Cell]) {
+    let snapshot: Vec<_> = cells
         .iter()
         .map(|c| {
             (
-                c.offline_after_missed_scans,
-                c.offline_after_minutes,
-                c.false_offline_per_1k_scans,
-                c.mean_detection_delay_minutes,
+                (c.offline_after_missed_scans, c.offline_after_minutes),
+                (c.false_offline, c.missed_offline),
             )
         })
         .collect();
-    for cell in cells.iter_mut() {
-        cell.redundant_threshold = snapshot.iter().any(|&(misses, minutes, rate, delay)| {
-            let looser_or_equal =
-                misses <= cell.offline_after_missed_scans && minutes <= cell.offline_after_minutes;
-            let strictly_looser =
-                misses < cell.offline_after_missed_scans || minutes < cell.offline_after_minutes;
-            looser_or_equal
-                && strictly_looser
-                && rate == cell.false_offline_per_1k_scans
-                && delay == cell.mean_detection_delay_minutes
+    for (cell, &(thresholds, errors)) in cells.iter_mut().zip(&snapshot) {
+        cell.redundant_threshold = snapshot.iter().any(|&(other_thresholds, other_errors)| {
+            other_errors == errors && dominates(other_thresholds, thresholds)
         });
-    }
-}
-
-/// A cell is dominated when another cell is at least as good on both costs and
-/// strictly better on at least one. Cells that never detect a departure have no
-/// delay to compare, and redundant cells duplicate a looser setting, so neither
-/// joins the front.
-fn mark_pareto(cells: &mut [Cell]) {
-    let costs: Vec<Option<(f64, f64)>> = cells
-        .iter()
-        .map(|cell| {
-            cell.mean_detection_delay_minutes
-                .map(|delay| (cell.false_offline_per_1k_scans, delay))
-        })
-        .collect();
-    for index in 0..cells.len() {
-        let Some((false_rate, delay)) = costs[index] else {
-            continue;
-        };
-        if cells[index].redundant_threshold {
-            continue;
-        }
-        let dominated = costs.iter().enumerate().any(|(other, cost)| {
-            other != index
-                && cost.is_some_and(|(other_rate, other_delay)| {
-                    other_rate <= false_rate
-                        && other_delay <= delay
-                        && (other_rate < false_rate || other_delay < delay)
-                })
-        });
-        cells[index].pareto_optimal = !dominated;
+        cell.pareto_optimal = !cell.redundant_threshold
+            && !snapshot
+                .iter()
+                .any(|&(_, other_errors)| dominates(other_errors, errors));
     }
 }
 
@@ -335,6 +294,9 @@ struct Sensitivity {
     /// The shipped thresholds at this rate.
     false_offline_per_1k_scans: f64,
     mean_detection_delay_minutes: Option<f64>,
+    detected_departures: u64,
+    undetected_departures: u64,
+    censored_departures: u64,
     /// The loosest setting, which reports offline on one missed reply.
     baseline_false_offline_per_1k_scans: f64,
     /// How many times fewer false offline reports the shipped thresholds give
@@ -361,10 +323,12 @@ fn sensitivity() -> Vec<Sensitivity> {
                 sleep_miss_rate: rate,
                 false_offline_per_1k_scans: shipped.false_offline_per_1k_scans,
                 mean_detection_delay_minutes: shipped.mean_detection_delay_minutes,
+                detected_departures: shipped.detected_departures,
+                undetected_departures: shipped.undetected_departures,
+                censored_departures: shipped.censored_departures,
                 baseline_false_offline_per_1k_scans: baseline.false_offline_per_1k_scans,
-                improvement_factor: (shipped.false_offline_per_1k_scans > 0.0).then(|| {
-                    round2(baseline.false_offline_per_1k_scans / shipped.false_offline_per_1k_scans)
-                }),
+                improvement_factor: (shipped.false_offline > 0)
+                    .then(|| round2(baseline.false_offline as f64 / shipped.false_offline as f64)),
             }
         })
         .collect()
@@ -372,6 +336,7 @@ fn sensitivity() -> Vec<Sensitivity> {
 
 #[derive(Serialize)]
 struct Report {
+    schema_version: u32,
     model: Model,
     cells: Vec<Cell>,
     sensitivity: Vec<Sensitivity>,
@@ -383,6 +348,7 @@ struct Model {
     traces: usize,
     steps_per_trace: usize,
     scan_interval_minutes: i64,
+    initial_observation: &'static str,
     sleep_miss_rate: f64,
     scan_failure_rate: f64,
     departure_rate: f64,
@@ -391,11 +357,13 @@ struct Model {
 
 fn main() {
     let report = Report {
+        schema_version: 2,
         model: Model {
             seed: SEED,
             traces: TRACES,
             steps_per_trace: STEPS_PER_TRACE,
             scan_interval_minutes: SCAN_INTERVAL_MIN,
+            initial_observation: "completed_reply",
             sleep_miss_rate: SLEEP_MISS_RATE,
             scan_failure_rate: SCAN_FAILURE_RATE,
             departure_rate: DEPARTURE_RATE,
@@ -524,16 +492,60 @@ mod tests {
 
     #[test]
     fn a_dominated_cell_is_not_on_the_front() {
-        // Same miss threshold, longer wait: never fewer false offline reports
-        // and never a shorter delay, so the longer wait cannot be on the front
-        // unless it ties on both.
         let cells = sweep();
-        let front: Vec<_> = cells.iter().filter(|c| c.pareto_optimal).collect();
-        assert!(!front.is_empty());
-        for cell in &front {
-            assert!(cell.mean_detection_delay_minutes.is_some());
+        assert!(cells.iter().any(|cell| cell.pareto_optimal));
+        for cell in cells.iter().filter(|cell| cell.pareto_optimal) {
             assert!(!cell.redundant_threshold);
+            assert!(!cells.iter().any(|other| {
+                other.false_offline <= cell.false_offline
+                    && other.missed_offline <= cell.missed_offline
+                    && (other.false_offline, other.missed_offline)
+                        != (cell.false_offline, cell.missed_offline)
+            }));
         }
+    }
+
+    #[test]
+    fn all_policies_evaluate_the_same_scans_and_departures() {
+        let cells = sweep();
+        let first = &cells[0];
+        let departures = |cell: &Cell| {
+            cell.detected_departures + cell.undetected_departures + cell.censored_departures
+        };
+        assert!(departures(first) > 0);
+        for cell in &cells {
+            assert_eq!(cell.completed_scans, first.completed_scans);
+            assert_eq!(departures(cell), departures(first));
+        }
+    }
+
+    #[test]
+    fn returning_and_trace_end_have_distinct_departure_outcomes() {
+        let steps = [
+            (true, true, true),
+            (true, false, false),
+            (true, true, true),
+            (false, false, false),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(minute, (completed, replied, truly_online))| Step {
+            minute: minute as i64,
+            completed,
+            replied,
+            truly_online,
+        })
+        .collect::<Vec<_>>();
+        let mut counters = Counters::default();
+        run_trace(
+            &PresencePolicy::default(),
+            &steps,
+            DateTime::<Utc>::UNIX_EPOCH,
+            &mut counters,
+        );
+        assert_eq!(counters.detections, 0);
+        assert_eq!(counters.undetected_departures, 1);
+        assert_eq!(counters.censored_departures, 1);
     }
 
     #[test]

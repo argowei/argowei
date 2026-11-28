@@ -44,7 +44,17 @@ Discovery is disabled until you configure an interface. The [technical reference
 - [Threat model](docs/THREAT-MODEL.md) — trust boundaries, controls and deployment limits
 - [Technical reference](docs/TECHNICAL-REFERENCE.md) — discovery, port scans, authentication, data model, and development checks
 - [Events](docs/EVENTS.md) — the timeline event types and their payloads
-- [Presence evaluation](docs/PRESENCE-EVALUATION.md) — synthetic checks, a [threshold sweep](docs/PRESENCE-SWEEP.md) measuring what the shipped thresholds cost, a [trace replay benchmark](docs/PRESENCE-REPLAY.md), and a [lab export protocol](docs/PRESENCE-LAB.md) for independently labeled observations
+
+## Research and reproducibility
+
+Argowei's presence policy infers device state from completed scans and elapsed
+time. The published results characterize the policy on synthetic traces. The
+lab protocol defines how to evaluate it with independent reference labels.
+
+- [Synthetic scenarios](docs/PRESENCE-EVALUATION.md) compare the production rule with three baselines.
+- [Threshold sweep](docs/PRESENCE-SWEEP.md) reports both types of classification error and departure outcomes for the parameter grid.
+- [Trace replay](docs/PRESENCE-REPLAY.md) measures duration-weighted errors, delay, and censored departures on irregular observations.
+- [Lab protocol](docs/PRESENCE-LAB.md) describes independent labels, provenance, and database-backed export.
 
 ## Contributing
 
