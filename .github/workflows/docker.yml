@@ -2,25 +2,19 @@ name: Docker
 
 on:
   pull_request:
-    paths:
+    paths: &docker_paths
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "migrations/**"
       - "frontend/**"
       - "docker-compose.yml"
+      - "docs/demo-data.sql"
       - ".github/workflows/docker.yml"
   push:
     branches:
       - main
-    paths:
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "migrations/**"
-      - "frontend/**"
-      - "docker-compose.yml"
-      - ".github/workflows/docker.yml"
+    paths: *docker_paths
 
 permissions:
   contents: read
@@ -100,6 +94,46 @@ jobs:
           }
           test "$(login "$base")" != 403
           test "$(login http://attacker.example)" = 403
+
+      - name: Verify PostgreSQL backup and restore
+        if: matrix.architecture == 'amd64'
+        run: |
+          umask 077
+          backup="$RUNNER_TEMP/argowei-db.dump"
+          restore_db=argowei_restore
+
+          psql_db() {
+            docker compose exec -T db sh -ceu '
+              exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${1:-$POSTGRES_DB}"
+            ' sh "$1"
+          }
+
+          snapshot() {
+            psql_db "$1" <<'SQL'
+          SELECT jsonb_build_object(
+            'devices', (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM devices d),
+            'addresses', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM device_addresses a),
+            'migrations', (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.version) FROM _sqlx_migrations m)
+          );
+          SQL
+          }
+
+          psql_db '' < docs/demo-data.sql
+          source=$(snapshot '')
+          jq -e '(.devices | length) == 5 and (.addresses | length) == 5 and
+            (.migrations | length) > 0 and all(.migrations[]; .success)' <<< "$source" >/dev/null
+
+          docker compose exec -T db sh -ceu '
+            exec pg_dump --format=custom -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+          ' > "$backup"
+          docker compose exec -T db sh -ceu '
+            test "$1" != "$POSTGRES_DB"
+            createdb --template=template0 -U "$POSTGRES_USER" -- "$1"
+            exec pg_restore --single-transaction --no-owner --no-privileges -U "$POSTGRES_USER" -d "$1"
+          ' sh "$restore_db" < "$backup"
+
+          restored=$(snapshot "$restore_db")
+          test "$source" = "$restored"
 
       - name: Show container logs
         if: failure()
