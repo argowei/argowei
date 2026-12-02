@@ -88,12 +88,26 @@ docker compose -f docker-compose.yml -f docker-compose.release.yml pull
 docker compose -f docker-compose.yml -f docker-compose.release.yml up -d --no-build
 ```
 
+For an experiment, use the `argowei-images.env` asset from that release.
+It pins the API and dashboard to their multi-platform image digests. Save it
+next to the Compose files and keep a copy with the experiment records.
+
+```bash
+docker compose --env-file .env --env-file argowei-images.env \
+  -f docker-compose.yml -f docker-compose.release.yml pull
+docker compose --env-file .env --env-file argowei-images.env \
+  -f docker-compose.yml -f docker-compose.release.yml up -d --no-build
+```
+
+The explicit image references take precedence over `ARGOWEI_IMAGE_TAG`.
+The PostgreSQL image uses the tag in the base Compose file. Record its resolved
+digest as well if your experiment depends on the database image.
+
 Release tags on application `main` must match the stable version in
 `Cargo.toml`. The [release workflow](../.github/workflows/container-release.yml)
 builds Linux amd64 and arm64 images, attaches SBOM and build provenance,
 and publishes release notes after both images are built and attested.
-Run the same workflow manually for a build-only verification. Use immutable
-image digests when recording the exact deployment studied in an experiment.
+Run the same workflow manually for a build-only verification.
 The first publication may require setting package visibility in GHCR.
 
 ### Build from source

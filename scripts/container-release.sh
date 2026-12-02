@@ -90,10 +90,21 @@ promote_indexes() {
   done
 }
 
+image_env() {
+  local api_digest=$1 dashboard_digest=$2
+  if ! [[ "$api_digest" =~ ^sha256:[0-9a-f]{64}$ && "$dashboard_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo 'Expected SHA-256 digests for both release images.' >&2
+    return 1
+  fi
+  printf 'ARGOWEI_API_IMAGE=%s\nARGOWEI_DASHBOARD_IMAGE=%s\n' \
+    "$registry/${images[0]}@$api_digest" "$registry/${images[1]}@$dashboard_digest"
+}
+
 case "${1:-}" in
   verify) verify_archive "$2" "$3" ;;
   release-state) release_state ;;
   stage) stage_indexes "$2" ;;
   promote) promote_indexes ;;
-  *) echo 'Expected verify, release-state, stage, or promote.' >&2; exit 2 ;;
+  image-env) image_env "${2:-}" "${3:-}" ;;
+  *) echo 'Expected verify, release-state, stage, promote, or image-env.' >&2; exit 2 ;;
 esac
