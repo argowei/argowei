@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 mod interfaces;
+mod neighbors;
 mod resolve;
 mod scan;
 
@@ -32,6 +33,15 @@ enum Command {
     Scan {
         /// Interface to scan on, e.g. eth0 (see `argowei interfaces`).
         interface: String,
+    },
+    /// Report cached IPv4/IPv6 neighbors and mapping changes without sending probes.
+    Neighbors {
+        /// Read a saved `ip -j neigh show` snapshot instead of the local cache.
+        #[arg(long)]
+        input: Option<std::path::PathBuf>,
+        /// Compare with a baseline snapshot from the same host and network namespace.
+        #[arg(long)]
+        previous: Option<std::path::PathBuf>,
     },
     /// Ask each name source (mDNS, NetBIOS, reverse DNS, optionally a DHCP
     /// lease file) what the given devices call themselves.
@@ -81,6 +91,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
         }
         Command::Scan { interface } => {
             scan::run(&interface)?;
+        }
+        Command::Neighbors { input, previous } => {
+            neighbors::run(input.as_deref(), previous.as_deref())?;
         }
         Command::Resolve {
             addresses,
