@@ -26,7 +26,7 @@ diagnostic on stderr and exit status 1. No database, sockets, privileges, or
 wall clock are involved. `input_sha256` identifies the exact input bytes,
 including whitespace; it establishes reproducibility, not authenticity.
 
-## Input contract (versions 1–3)
+## Input contract (versions 1–4)
 
 ```json
 {
@@ -61,13 +61,13 @@ including whitespace; it establishes reproducibility, not authenticity.
   `ground_truth_source` are required nonempty provenance declarations. The
   tool cannot verify that labels were actually measured independently.
 - Version 1 inputs remain readable with their original `reply`, `miss`, and
-  `failed` outcomes. `skipped` requires version 2 or 3. Reports use schema
-  version 2 for version 1 or 2 input, and version 3 for version 3 input.
+  `failed` outcomes. `skipped` requires version 2 or newer. Reports use schema
+  version 2 for version 1 or 2 input and otherwise match the input version.
 - `policy` is optional; its defaults are 3 missed scans and 900 seconds. When
   present, both fields are required. The miss threshold must be positive;
   a zero time threshold is allowed.
 - Each trace describes one device on one fixed interface, over the half-open
-  interval `[0, duration_ms)`. IDs must be unique across traces. Split interface
+  interval `[0, duration_ms)`. In versions 1–3, device IDs must be unique across traces. Split interface
   changes into separate, independently identified experimental windows.
 - Both arrays must be nonempty, with strictly increasing `at_ms` values in
   each array. Offsets are milliseconds relative to the same trace origin;
@@ -81,7 +81,7 @@ including whitespace; it establishes reproducibility, not authenticity.
 - Ground truth is `online`, `offline`, or explicitly `unknown`. Before its
   first label it is unknown. A label applies until the next change or trace
   end. An observation and label at the same offset take effect together.
-- Version 3 supports an optional `departure_windows` array on each trace.
+- Versions 3 and 4 support an optional `departure_windows` array on each trace.
   Each entry is `{"earliest_ms": 420000, "latest_ms": 421000}` with bounds
   from an independent reference for one confirmed online-to-offline change.
   The ground-truth labels at the two bounds must be `unknown` and `offline`,
@@ -90,6 +90,22 @@ including whitespace; it establishes reproducibility, not authenticity.
   events with clock and sensing uncertainty, use the
   [reference label converter](PRESENCE-REFERENCE.md) and
   [study exporter](PRESENCE-LAB.md).
+
+### Repeated windows per device
+
+Version 4 requires a unique, nonempty `window_id` per trace. Reuse the same
+`device_id` for repeated windows of a physical device. Window identifiers are
+pseudonyms, and each window has its own relative time axis. The replay cannot
+verify absolute overlap for hand-written input. Use disjoint windows from the
+[lab exporter](PRESENCE-LAB.md) when working from recorded observations.
+
+The report includes `device_count` and a `devices` array sorted by
+`device_id`. Each device has the same method-level summary as the overall
+`aggregate`, including a `trace_count` for its windows. The overall aggregate
+still pools observed time in milliseconds. Use per-device results for
+device-level comparisons. Each window starts with an unknown prediction and
+censors pending departures at its own end. Exact and bounded outcomes remain
+separate.
 
 ## Replay semantics
 

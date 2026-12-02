@@ -355,6 +355,43 @@ fn aggregates_sum_durations_and_keep_deterministic_order() {
 }
 
 #[test]
+fn repeated_windows_are_grouped_without_inflating_device_count() {
+    let mut value = bounded_input();
+    value["schema_version"] = json!(4);
+    value["traces"][0]["window_id"] = json!("first");
+    let mut second = value["traces"][0].clone();
+    second["window_id"] = json!("second");
+    let mut third = second.clone();
+    third["window_id"] = json!("third");
+    third["device_id"] = json!("device-b");
+    value["traces"] = json!([third, value["traces"][0], second]);
+    let report = run(&value);
+    assert_eq!(report.device_count, Some(2));
+    assert_eq!(report.aggregate[0].trace_count, 3);
+    let devices = report.devices.unwrap();
+    assert_eq!(devices[0].device_id, "device-a");
+    assert_eq!(devices[0].methods[0].trace_count, 2);
+    assert_eq!(devices[0].methods[0].metrics.duration_ms, 60000);
+    assert_eq!(devices[0].methods[0].detection.departures, 2);
+    assert_eq!(
+        devices[0].methods[0]
+            .bounded_detection
+            .as_ref()
+            .unwrap()
+            .departures,
+        2
+    );
+    assert_eq!(devices[1].methods[0].trace_count, 1);
+    value["traces"][2]["window_id"] = json!("first");
+    assert!(replay_json(&serde_json::to_vec(&value).unwrap()).is_err());
+    value["traces"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("window_id");
+    assert!(replay_json(&serde_json::to_vec(&value).unwrap()).is_err());
+}
+
+#[test]
 fn rejects_ambiguous_unknown_and_out_of_range_inputs() {
     let mut cases = Vec::new();
     let mut change = |path: &[&str], invalid: Value| {
@@ -366,7 +403,7 @@ fn rejects_ambiguous_unknown_and_out_of_range_inputs() {
         *target = invalid;
         cases.push(value);
     };
-    change(&["schema_version"], json!(4));
+    change(&["schema_version"], json!(5));
     change(&["extra"], json!(true));
     change(&["dataset", "kind"], json!("real"));
     change(&["dataset", "ground_truth_source"], json!("  "));

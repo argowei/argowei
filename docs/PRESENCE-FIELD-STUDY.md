@@ -29,9 +29,9 @@ pilot/evaluation split. A split by time on the same devices can answer a
 temporal question. State which devices are shared in that case.
 [NIST guidance on blocking and nuisance factors](https://www.itl.nist.gov/div898/handbook/pri/section3/pri332.htm)
 
-Use separate study and export files for repeated windows of the same device.
-Keep its pseudonym consistent across those files and group its results in the
-analysis. Plan comparable warm-up periods or declare cold-start runs. Every
+Use unique window identifiers and a consistent device pseudonym for
+repetitions. Study version 3 exports the windows together, and replay version
+4 produces per-device summaries. [Lab export format](PRESENCE-LAB.md#export) Plan comparable warm-up periods or declare cold-start runs. Every
 trace starts with an unknown prediction. [Replay semantics](PRESENCE-REPLAY.md#replay-semantics)
 
 ## Report and publish
