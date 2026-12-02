@@ -36,6 +36,11 @@ export const routes: Routes = [
       import('./features/discovery/discovery-status').then((m) => m.DiscoveryStatus),
   },
   {
+    path: 'topology',
+    canActivate: [authGuard],
+    loadComponent: () => import('./features/topology/topology').then((m) => m.Topology),
+  },
+  {
     path: 'login',
     canActivate: [loginGuard],
     loadComponent: () => import('./features/login/login').then((m) => m.Login),

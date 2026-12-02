@@ -102,21 +102,27 @@ export function countDevices(devices: Device[], now: number): DeviceCounts {
       margin: 0;
       padding: 0.8rem 0.9rem;
       border: 1px solid var(--border);
-      border-radius: 0.8rem;
+      border-radius: var(--radius);
       background: var(--bg-card);
+      box-shadow: var(--shadow);
+      transition:
+        border-color 0.15s,
+        background 0.15s;
       color: inherit;
       font-weight: 400;
       text-align: left;
       cursor: pointer;
     }
     .tile:hover:not(.readout) {
-      border-color: var(--muted);
+      border-color: var(--line-strong);
+      background: var(--bg-raised);
     }
     .tile.readout {
       cursor: default;
     }
     .tile.active {
-      border-color: var(--accent);
+      border-color: var(--accent-border);
+      background: var(--accent-surface);
     }
     .value {
       font-size: 1.5rem;
@@ -130,10 +136,27 @@ export function countDevices(devices: Device[], now: number): DeviceCounts {
     }
     /* A tile only takes an accent colour when its count is worth attention. */
     .tile.good .value {
-      color: var(--accent);
+      color: var(--live);
     }
     .tile.warn .value {
       color: var(--warn);
+    }
+    @media (max-width: 580px) {
+      .tiles {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.45rem;
+      }
+      .tile {
+        height: 100%;
+        padding: 0.55rem 0.6rem;
+      }
+      .value {
+        font-size: 1.22rem;
+      }
+      .label {
+        font-size: 0.73rem;
+        line-height: 1.25;
+      }
     }
   `,
 })
@@ -159,7 +182,7 @@ export class DeviceSummary {
       },
       {
         key: 'online',
-        label: 'Online',
+        label: 'Recorded online',
         value: counts.online,
         tone: counts.online ? 'good' : '',
         filter: { ...NO_FILTER, status: 'online' as const },
@@ -167,7 +190,7 @@ export class DeviceSummary {
       },
       {
         key: 'offline',
-        label: 'Offline',
+        label: 'Recorded offline',
         value: counts.offline,
         tone: '',
         filter: { ...NO_FILTER, status: 'offline' as const },

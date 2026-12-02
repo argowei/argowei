@@ -31,6 +31,9 @@ import { TimeAgoPipe } from '../../shared/time-ago.pipe';
     <section class="page">
       <header class="page-head">
         <h1>Timeline</h1>
+        <p class="page-description">
+          Everything Argowei recorded about your network, newest first.
+        </p>
       </header>
 
       <form class="filters" role="search" (submit)="$event.preventDefault()">

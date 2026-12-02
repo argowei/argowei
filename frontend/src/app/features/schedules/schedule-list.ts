@@ -54,149 +54,176 @@ const EMPTY_FORM: FormState = {
     <section class="page">
       <header class="page-head">
         <h1>Scan schedules</h1>
+        <p class="page-description">
+          Run port scans automatically, for one device or the whole network.
+        </p>
       </header>
 
-      @if (loading()) {
-        <p class="state" role="status">Loading schedules…</p>
-      } @else if (loadError()) {
-        <div class="state" role="alert">
-          <p>Could not load the schedules. {{ loadError() }}</p>
-          <button type="button" (click)="load()">Retry</button>
-        </div>
-      } @else if (!schedules().length) {
-        <div class="state">
-          <p><strong>No schedules yet.</strong></p>
-          <p class="muted">Create one below to scan devices regularly, e.g. every night.</p>
-        </div>
-      } @else {
-        <ul class="schedules">
-          @for (s of schedules(); track s.id) {
-            <li class="schedule" [class.off]="!s.enabled">
-              <div class="top">
-                <h2>{{ s.name }}</h2>
-                <span class="pill" [class.on]="s.enabled">{{ s.enabled ? 'on' : 'off' }}</span>
-              </div>
-              <p class="meta">
-                <code>{{ s.cron }}</code>
-                @if (s.description) {
-                  · {{ plain(s.description) }}
-                }
-                · {{ s.profile }} scan of {{ targetLabel(s) }}
-              </p>
-              <p class="meta">
-                @if (s.next_run_at) {
-                  Next: <time [attr.datetime]="s.next_run_at">{{ when(s.next_run_at) }}</time>
-                } @else {
-                  Not planned while off
-                }
-                @if (s.last_run_at) {
-                  · last: <time [attr.datetime]="s.last_run_at">{{ when(s.last_run_at) }}</time>
-                }
-              </p>
-              <div class="actions">
-                <button type="button" class="secondary" [disabled]="busy()" (click)="toggle(s)">
-                  {{ s.enabled ? 'Turn off' : 'Turn on' }}
-                </button>
-                <button type="button" class="secondary" [disabled]="busy()" (click)="edit(s)">
-                  Edit
-                </button>
-                <button type="button" class="secondary" [disabled]="busy()" (click)="remove(s)">
-                  Delete
-                </button>
-              </div>
-            </li>
-          }
-        </ul>
-      }
-      @if (actionError()) {
-        <p class="error" role="alert">{{ actionError() }}</p>
-      }
-
-      <form class="card" (submit)="$event.preventDefault(); save()" aria-labelledby="form-title">
-        <h2 id="form-title">{{ editing() === null ? 'New schedule' : 'Edit schedule' }}</h2>
-
-        <label for="sched-name">Name</label>
-        <input
-          id="sched-name"
-          maxlength="64"
-          autocomplete="off"
-          [value]="form().name"
-          (input)="set('name', $event)"
-        />
-
-        <label for="sched-cron">When (cron: minute hour day month weekday)</label>
-        <input
-          id="sched-cron"
-          autocomplete="off"
-          spellcheck="false"
-          [value]="form().cron"
-          (input)="set('cron', $event)"
-        />
-        <p class="hint" aria-live="polite">
-          @if (preview(); as p) {
-            @if (p.ok) {
-              {{ plain(p.description) }}. Next: {{ upcomingText(p.upcoming) }}
-            } @else {
-              <span class="error-text">{{ p.error }}</span>
-            }
+      <div class="layout">
+        <div class="list-col">
+          @if (loading()) {
+            <p class="state" role="status">Loading schedules…</p>
+          } @else if (loadError()) {
+            <div class="state" role="alert">
+              <p>Could not load the schedules. {{ loadError() }}</p>
+              <button type="button" (click)="load()">Retry</button>
+            </div>
+          } @else if (!schedules().length) {
+            <div class="state">
+              <p><strong>No schedules yet.</strong></p>
+              <p class="muted">Create one to scan devices regularly, e.g. every night.</p>
+            </div>
           } @else {
-            Server time zone; at most every 15 minutes.
+            <ul class="schedules">
+              @for (s of schedules(); track s.id) {
+                <li class="schedule" [class.off]="!s.enabled">
+                  <div class="top">
+                    <h2>{{ s.name }}</h2>
+                    <span class="pill" [class.on]="s.enabled">{{ s.enabled ? 'on' : 'off' }}</span>
+                  </div>
+                  <p class="meta">
+                    <code>{{ s.cron }}</code>
+                    @if (s.description) {
+                      · {{ plain(s.description) }}
+                    }
+                    · {{ s.profile }} scan of {{ targetLabel(s) }}
+                  </p>
+                  <p class="meta">
+                    @if (s.next_run_at) {
+                      Next: <time [attr.datetime]="s.next_run_at">{{ when(s.next_run_at) }}</time>
+                    } @else {
+                      Not planned while off
+                    }
+                    @if (s.last_run_at) {
+                      · last: <time [attr.datetime]="s.last_run_at">{{ when(s.last_run_at) }}</time>
+                    }
+                  </p>
+                  <div class="actions">
+                    <button type="button" class="secondary" [disabled]="busy()" (click)="toggle(s)">
+                      {{ s.enabled ? 'Turn off' : 'Turn on' }}
+                    </button>
+                    <button type="button" class="secondary" [disabled]="busy()" (click)="edit(s)">
+                      Edit
+                    </button>
+                    <button type="button" class="secondary" [disabled]="busy()" (click)="remove(s)">
+                      Delete
+                    </button>
+                  </div>
+                </li>
+              }
+            </ul>
           }
-        </p>
-
-        <label for="sched-profile">Profile</label>
-        <select id="sched-profile" (change)="set('profile', $event)">
-          @for (p of profiles; track p) {
-            <option [value]="p" [selected]="form().profile === p">{{ profileLabels[p] }}</option>
-          }
-        </select>
-
-        <label for="sched-target">Scan</label>
-        <select id="sched-target" (change)="set('targetKind', $event)">
-          <option value="all" [selected]="form().targetKind === 'all'">All devices</option>
-          <option value="group" [selected]="form().targetKind === 'group'">A group</option>
-          <option value="device" [selected]="form().targetKind === 'device'">One device</option>
-        </select>
-        @if (form().targetKind === 'group') {
-          <label for="sched-group">Group</label>
-          <select id="sched-group" (change)="set('targetId', $event)">
-            <option value="" [selected]="form().targetId === ''">Choose a group</option>
-            @for (g of groups(); track g.id) {
-              <option [value]="g.id" [selected]="form().targetId === '' + g.id">
-                {{ g.name }}
-              </option>
-            }
-          </select>
-        } @else if (form().targetKind === 'device') {
-          <label for="sched-device">Device</label>
-          <select id="sched-device" (change)="set('targetId', $event)">
-            <option value="" [selected]="form().targetId === ''">Choose a device</option>
-            @for (d of devices(); track d.id) {
-              <option [value]="d.id" [selected]="form().targetId === '' + d.id">
-                {{ d.display_name }}
-              </option>
-            }
-          </select>
-        }
-
-        @if (saveError()) {
-          <p class="error" role="alert">{{ saveError() }}</p>
-        }
-        <div class="form-actions">
-          <button type="submit" [disabled]="saving() || !valid()">
-            {{ saving() ? 'Saving…' : editing() === null ? 'Create schedule' : 'Save changes' }}
-          </button>
-          @if (editing() !== null) {
-            <button type="button" class="secondary" (click)="cancelEdit()">Cancel</button>
+          @if (actionError()) {
+            <p class="error" role="alert">{{ actionError() }}</p>
           }
         </div>
-      </form>
+
+        <form class="card" (submit)="$event.preventDefault(); save()" aria-labelledby="form-title">
+          <h2 id="form-title">{{ editing() === null ? 'New schedule' : 'Edit schedule' }}</h2>
+
+          <label for="sched-name">Name</label>
+          <input
+            id="sched-name"
+            maxlength="64"
+            autocomplete="off"
+            [value]="form().name"
+            (input)="set('name', $event)"
+          />
+
+          <label for="sched-cron">When (cron: minute hour day month weekday)</label>
+          <input
+            id="sched-cron"
+            autocomplete="off"
+            spellcheck="false"
+            [value]="form().cron"
+            (input)="set('cron', $event)"
+          />
+          <p class="hint" aria-live="polite">
+            @if (preview(); as p) {
+              @if (p.ok) {
+                {{ plain(p.description) }}. Next: {{ upcomingText(p.upcoming) }}
+              } @else {
+                <span class="error-text">{{ p.error }}</span>
+              }
+            } @else {
+              Server time zone; at most every 15 minutes.
+            }
+          </p>
+
+          <label for="sched-profile">Profile</label>
+          <select id="sched-profile" (change)="set('profile', $event)">
+            @for (p of profiles; track p) {
+              <option [value]="p" [selected]="form().profile === p">{{ profileLabels[p] }}</option>
+            }
+          </select>
+
+          <label for="sched-target">Scan</label>
+          <select id="sched-target" (change)="set('targetKind', $event)">
+            <option value="all" [selected]="form().targetKind === 'all'">All devices</option>
+            <option value="group" [selected]="form().targetKind === 'group'">A group</option>
+            <option value="device" [selected]="form().targetKind === 'device'">One device</option>
+          </select>
+          @if (form().targetKind === 'group') {
+            <label for="sched-group">Group</label>
+            <select id="sched-group" (change)="set('targetId', $event)">
+              <option value="" [selected]="form().targetId === ''">Choose a group</option>
+              @for (g of groups(); track g.id) {
+                <option [value]="g.id" [selected]="form().targetId === '' + g.id">
+                  {{ g.name }}
+                </option>
+              }
+            </select>
+          } @else if (form().targetKind === 'device') {
+            <label for="sched-device">Device</label>
+            <select id="sched-device" (change)="set('targetId', $event)">
+              <option value="" [selected]="form().targetId === ''">Choose a device</option>
+              @for (d of devices(); track d.id) {
+                <option [value]="d.id" [selected]="form().targetId === '' + d.id">
+                  {{ d.display_name }}
+                </option>
+              }
+            </select>
+          }
+
+          @if (saveError()) {
+            <p class="error" role="alert">{{ saveError() }}</p>
+          }
+          <div class="form-actions">
+            <button type="submit" [disabled]="saving() || !valid()">
+              {{ saving() ? 'Saving…' : editing() === null ? 'Create schedule' : 'Save changes' }}
+            </button>
+            @if (editing() !== null) {
+              <button type="button" class="secondary" (click)="cancelEdit()">Cancel</button>
+            }
+          </div>
+        </form>
+      </div>
     </section>
   `,
   styles: `
+    .page-head {
+      margin-bottom: 1.2rem;
+    }
     .page-head h1 {
-      margin: 0 0 1rem;
+      margin: 0;
       font-size: 1.6rem;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(20rem, 28rem);
+      gap: 1rem;
+      align-items: start;
+    }
+    .list-col {
+      min-width: 0;
+    }
+    .list-col .state {
+      margin: 0;
+    }
+    @media (max-width: 1000px) {
+      .layout {
+        grid-template-columns: minmax(0, 1fr);
+      }
     }
     .schedules {
       list-style: none;
@@ -208,8 +235,9 @@ const EMPTY_FORM: FormState = {
     .schedule {
       padding: 1rem 1.2rem;
       border: 1px solid var(--border);
-      border-radius: 0.8rem;
+      border-radius: var(--radius);
       background: var(--bg-card);
+      box-shadow: var(--shadow);
     }
     .schedule.off {
       opacity: 0.75;
@@ -226,8 +254,9 @@ const EMPTY_FORM: FormState = {
       overflow-wrap: anywhere;
     }
     .pill.on {
-      color: var(--accent);
-      border-color: var(--accent);
+      color: var(--live);
+      border-color: transparent;
+      background: var(--live-surface);
     }
     .meta {
       margin: 0.35rem 0 0;
@@ -247,9 +276,16 @@ const EMPTY_FORM: FormState = {
     }
     .card {
       width: auto;
-      max-width: 40rem;
       padding: 1.4rem;
-      box-shadow: none;
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      position: sticky;
+      top: 1rem;
+    }
+    @media (max-width: 1000px) {
+      .card {
+        position: static;
+      }
     }
     .card h2 {
       margin: 0;

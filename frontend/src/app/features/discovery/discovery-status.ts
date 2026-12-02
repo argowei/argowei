@@ -19,7 +19,7 @@ const REQUEST_TIMEOUT_MS = 10_000;
     <header class="page-head">
       <div>
         <h1>Discovery</h1>
-        <p>Latest LAN discovery results by interface.</p>
+        <p class="page-description">Latest LAN discovery results by interface.</p>
       </div>
       <button type="button" class="secondary" [disabled]="busy()" (click)="refresh.next()">
         {{ busy() ? 'Refreshing…' : 'Refresh status' }}
@@ -37,10 +37,12 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
     @if (snapshot(); as interfaces) {
       @if (interfaces.length === 0) {
-        <p>
-          No discovery interfaces reported. For scheduled discovery, set
-          <code>ARGOWEI_DISCOVERY_INTERFACES</code> on the server.
-        </p>
+        <div class="state">
+          <p><strong>No discovery interfaces reported.</strong></p>
+          <p class="muted">
+            For scheduled discovery, set <code>ARGOWEI_DISCOVERY_INTERFACES</code> on the server.
+          </p>
+        </div>
       } @else {
         <ul class="interfaces">
           @for (entry of interfaces; track entry.interface) {
@@ -104,6 +106,9 @@ const REQUEST_TIMEOUT_MS = 10_000;
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 0.5rem 1rem;
+    }
+    .page-head {
+      margin-bottom: 1rem;
     }
     .page-head h1 {
       margin: 0;

@@ -19,6 +19,7 @@ async fn protected_routes_reject_anonymous_requests(pool: PgPool) {
         "/api/audit-log",
         "/api/auth/me",
         "/api/discovery/status",
+        "/api/observations",
     ] {
         let reply = send(&h.app, Method::GET, uri, None, None).await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{uri}");

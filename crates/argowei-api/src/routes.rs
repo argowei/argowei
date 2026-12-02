@@ -7,7 +7,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use crate::state::AppState;
-use crate::{alerts, audit, auth, devices, discovery, events, groups, scans};
+use crate::{alerts, audit, auth, devices, discovery, events, groups, observations, scans};
 
 /// Everything except `/api`, `/api/health` and the login/setup endpoints
 /// requires a valid session. New routes belong in `protected` unless there
@@ -21,6 +21,7 @@ pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .merge(devices::router())
         .merge(discovery::router())
+        .merge(observations::router())
         .merge(groups::router())
         .merge(alerts::router())
         .merge(events::router())

@@ -103,6 +103,12 @@ async fn a_new_device_is_named_after_its_scan(pool: PgPool) {
     let d = device_json(&h, &cookie, PHONE).await;
     assert_eq!(d["name"], "Annas-iPhone");
     assert_eq!(d["name_source"], "mdns");
+    assert_eq!(d["inferred"]["device_type"], "smartphone");
+    assert!(d["inferred"]["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["kind"] == "hostname"));
     assert_eq!(
         d["display_name"], "Annas-iPhone",
         "shown instead of the MAC"

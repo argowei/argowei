@@ -1,0 +1,114 @@
+<section class="topology-view" aria-label="Topology">
+  <div class="page-title">
+    <div>
+      <h1>Network topology</h1>
+      <p>Devices and connections observed from the Argowei server.</p>
+    </div>
+    <time id="snapshot"></time>
+  </div>
+  <p id="status" class="state" role="status">Loading devices…</p>
+  <div class="topology-filters" id="topology-filters" hidden>
+    <label
+      >Interface
+      <select id="scope"></select
+    ></label>
+    <label
+      >Find devices <input id="find-device" type="search" placeholder="Name, MAC or IP"
+    /></label>
+    <div id="topology-pages" class="topology-pages" hidden>
+      <button type="button" class="control" id="previous-page">Previous</button>
+      <button type="button" class="control" id="next-page">Next</button>
+    </div>
+  </div>
+  <div class="layout" id="layout" hidden>
+    <section class="panel map-panel" aria-labelledby="map-title">
+      <header class="panel-header">
+        <div class="heading">
+          <h2 id="map-title">Local network</h2>
+          <span id="counts"></span>
+        </div>
+        <div class="live-tools">
+          <span id="live-status" data-state="loading">Connecting</span>
+          <button type="button" class="control" id="toggle-live">Pause live</button>
+        </div>
+      </header>
+      <div class="map">
+        <div
+          class="stage"
+          id="stage"
+          tabindex="0"
+          role="region"
+          aria-label="Network graph"
+          aria-describedby="graph-help"
+        >
+          <canvas id="edges" aria-hidden="true"></canvas>
+          <div class="world" id="world">
+            <div class="node observer" id="observer">
+              <i class="icon icon-laptop" aria-hidden="true"></i>
+              <span class="node-copy"
+                ><strong>Argowei server</strong><span id="interface"></span
+              ></span>
+            </div>
+            <ul class="peers" id="peers" aria-label="Observed devices"></ul>
+          </div>
+        </div>
+        <div class="zoom" role="group" aria-label="Graph zoom">
+          <button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+          <output id="zoom-level" aria-label="Zoom level">100%</output>
+          <button type="button" id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+          <button
+            type="button"
+            id="fit-view"
+            class="fit"
+            aria-label="Fit graph to view"
+            title="Fit graph to view"
+          >
+            <span aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+      <div class="mobile-graph-tools">
+        <button
+          type="button"
+          class="control"
+          id="touch-controls"
+          aria-controls="stage"
+          aria-pressed="false"
+        >
+          Pan &amp; zoom
+        </button>
+        <a class="detail-shortcut" href="#detail-title" id="detail-shortcut">View device details</a>
+      </div>
+      <footer class="graph-footer">
+        <div class="legend">
+          <span><i></i> Recorded discovery</span
+          ><span><i class="gateway-key"></i> Default gateway</span
+          ><span><i class="tcp-key"></i> Observed TCP session</span>
+        </div>
+        <p>Peer-to-peer links are outside the server’s observation scope.</p>
+      </footer>
+      <p id="graph-help" class="sr-only">
+        Drag the background to pan, or drag a device to move it. Use the wheel or zoom buttons to
+        zoom. On touchscreens, select Pan &amp; zoom for graph gestures. With the graph focused, use
+        arrow keys to pan, plus and minus to zoom, or zero to fit the graph.
+      </p>
+    </section>
+    <aside class="panel detail" id="detail" aria-labelledby="detail-title">
+      <header class="panel-header"><h2 id="detail-title" tabindex="-1">Device details</h2></header>
+      <div id="device" class="device">
+        <div class="device-heading">
+          <i id="device-icon" class="icon" aria-hidden="true"></i>
+          <div>
+            <h3 id="device-name"></h3>
+            <span id="device-category"></span>
+          </div>
+        </div>
+        <dl id="device-fields"></dl>
+        <dl id="device-live" class="device-live" hidden></dl>
+        <a id="inventory-link" href="/devices"
+          >Open in inventory <span aria-hidden="true">↗</span></a
+        >
+      </div>
+    </aside>
+  </div>
+</section>

@@ -27,7 +27,10 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
   template: `
     <section class="page">
       <header class="page-head">
-        <h1>Alerts</h1>
+        <div>
+          <h1>Alerts</h1>
+          <p class="page-description">New and unexpected devices compared with your baseline.</p>
+        </div>
         <div class="views" role="group" aria-label="Which alerts to show">
           <button
             type="button"

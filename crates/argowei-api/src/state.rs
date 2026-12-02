@@ -16,6 +16,7 @@ pub struct AppState {
     pub auth: Arc<AuthState>,
     /// In-memory outcome of the latest discovery scans (not persisted).
     pub discovery: DiscoveryStatus,
+    pub(crate) observations: crate::observations::ObservationCache,
     /// Runs port scans in the background.
     pub scans: ScanRunner,
     /// Wakes the scan scheduler when a schedule changes.
@@ -44,6 +45,7 @@ impl AppState {
             db,
             auth: Arc::new(auth),
             discovery: DiscoveryStatus::default(),
+            observations: Default::default(),
             scans: ScanRunner::new(ScanConfig::default()),
             schedule_changed: Arc::new(tokio::sync::Notify::new()),
         }
