@@ -48,6 +48,14 @@ local database lookup and is omitted from the generated replay file.
 Study version 1 exports replay input version 2. Set the study to version 2
 to include `departure_windows` from the reference converter. The exporter
 validates these windows and writes replay input version 3.
+
+Study version 3 writes replay input version 4. Add a unique, nonempty
+`window_id` to each trace and repeat the same `device_id` and MAC for each
+physical device. The exporter checks that each pseudonym and MAC map to each
+other, and that windows for the same device are disjoint. Adjacent half-open
+windows may share a boundary. This export supports a stable MAC per device
+within one study. The public replay keeps the pseudonyms and relative
+timestamps. Private MACs and absolute timestamps stay in the local study.
 Study boundaries and reference labels must use whole milliseconds without leap
 seconds. Finer precision is rejected so an uncertain reference interval is not
 silently shortened by truncation. Normalize independent logs conservatively
@@ -85,7 +93,7 @@ dataset. Use a private study file for real MAC addresses and sensitive network
 metadata. The exporter validates the study before reading the database: it
 rejects a non-`lab` study, unsupported schema versions, a non-positive miss threshold, blank
 dataset provenance, a trace whose end does not follow its start, blank or
-duplicate identifiers, missing ground-truth labels, labels that are not strictly
+duplicate window IDs or earlier-schema device IDs, missing ground-truth labels, labels that are not strictly
 increasing, and any event outside its half-open trace window. Against the
 database it further rejects empty observation windows, windows with only skipped
 attempts, unjournaled or inconsistently linked completed scans, events that

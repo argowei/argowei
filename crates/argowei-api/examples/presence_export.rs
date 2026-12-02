@@ -49,6 +49,8 @@ struct Dataset {
 #[serde(deny_unknown_fields)]
 struct Window {
     device_id: String,
+    #[serde(default, deserialize_with = "departure_windows::deserialize_window_id")]
+    window_id: Option<String>,
     mac_address: String,
     interface: String,
     start: DateTime<Utc>,
@@ -83,6 +85,8 @@ struct ReplayInput {
 #[derive(Serialize)]
 struct ReplayTrace {
     device_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window_id: Option<String>,
     interface: String,
     duration_ms: u64,
     observations: Vec<Observation>,
@@ -163,12 +167,60 @@ fn windows(window: &Window, labels: &[Label]) -> Result<Vec<DepartureWindow>, St
     Ok(result)
 }
 
+fn validate_window_ids(study: &Study) -> Result<(), String> {
+    use std::collections::{HashMap, HashSet};
+
+    let mut ids = HashSet::new();
+    let mut mac_by_device = HashMap::new();
+    let mut device_by_mac = HashMap::new();
+    let mut ordered = Vec::new();
+    for window in &study.traces {
+        match (study.schema_version, window.window_id.as_deref()) {
+            (3, Some(id)) if !id.trim().is_empty() && ids.insert(id) => {
+                let mac = window.mac_address.to_ascii_lowercase();
+                let device = window.device_id.as_str();
+                if mac_by_device.entry(device).or_insert_with(|| mac.clone()) != &mac
+                    || *device_by_mac.entry(mac).or_insert(device) != device
+                {
+                    return Err(
+                        "device IDs and MAC addresses must map one-to-one within a study".into(),
+                    );
+                }
+                ordered.push(window);
+            }
+            (3, _) => {
+                return Err(
+                    "window IDs must be nonempty and unique in study schema_version 3".into(),
+                )
+            }
+            (_, Some(_)) => return Err("window_id requires study schema_version 3".into()),
+            (_, None) if ids.insert(&window.device_id) => {}
+            (_, None) => return Err("device IDs must be unique".into()),
+        }
+    }
+    ordered.sort_by_key(|window| (&window.device_id, window.start));
+    for pair in ordered.windows(2) {
+        let [first, second] = pair else {
+            unreachable!()
+        };
+        if first.device_id == second.device_id && second.start < first.end {
+            return Err(format!(
+                "overlapping windows for device {}",
+                first.device_id
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
-    if !matches!(study.schema_version, 1 | 2)
+    if !matches!(study.schema_version, 1..=3)
         || study.dataset.kind != "lab"
         || study.traces.is_empty()
     {
-        return Err("expected schema_version 1 or 2, dataset.kind lab and nonempty traces".into());
+        return Err(
+            "expected schema_version 1, 2 or 3, dataset.kind lab and nonempty traces".into(),
+        );
     }
     if study.policy.offline_after_missed_scans == 0 {
         return Err("offline_after_missed_scans must be positive".into());
@@ -186,6 +238,7 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
             return Err("dataset provenance fields must not be blank".into());
         }
     }
+    validate_window_ids(&study)?;
     // A single read-only snapshot keeps the inventory lookup, completeness
     // check, attempts and sightings consistent while discovery is running.
     let mut tx = pool
@@ -197,19 +250,14 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
         .await
         .map_err(|e| format!("cannot configure export snapshot: {e}"))?;
     let mut traces = Vec::with_capacity(study.traces.len());
-    let mut ids = std::collections::HashSet::new();
     for window in study.traces {
         exact_reference_time(window.start)?;
         exact_reference_time(window.end)?;
         if window.device_id.trim().is_empty()
             || window.interface.trim().is_empty()
             || window.mac_address.trim().is_empty()
-            || !ids.insert(window.device_id.clone())
         {
-            return Err(
-                "trace identifiers, interface and MAC must be nonempty; device IDs must be unique"
-                    .into(),
-            );
+            return Err("trace identifiers, interface and MAC must be nonempty".into());
         }
         let duration_ms = u64::try_from((window.end - window.start).num_milliseconds())
             .map_err(|_| "trace end must be after start".to_string())?;
@@ -340,6 +388,7 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
         }
         traces.push(ReplayTrace {
             device_id: window.device_id,
+            window_id: window.window_id,
             interface: window.interface,
             duration_ms,
             observations,
@@ -451,6 +500,41 @@ mod tests {
                 "end": start + Duration::minutes(10),
                 "ground_truth": [{ "at": start, "state": "online" }] }]
         })
+    }
+
+    #[sqlx::test(migrations = "../../migrations")]
+    async fn exports_disjoint_windows_without_counting_a_device_twice(db: PgPool) {
+        use serde_json::json;
+
+        let mut study = seed(&db).await;
+        study["schema_version"] = json!(3);
+        let mut first = study["traces"][0].clone();
+        let mut second = first.clone();
+        let boundary = start() + Duration::minutes(5);
+        first["window_id"] = json!("first");
+        first["end"] = json!(boundary);
+        second["window_id"] = json!("second");
+        second["start"] = json!(boundary);
+        second["ground_truth"][0]["at"] = json!(boundary);
+        study["traces"] = json!([second, first]);
+
+        let replay_input = export(&db, serde_json::from_value(study.clone()).unwrap())
+            .await
+            .unwrap();
+        let bytes = serde_json::to_vec(&replay_input).unwrap();
+        let report = serde_json::to_value(presence_replay::replay_json(&bytes).unwrap()).unwrap();
+        assert_eq!(report["schema_version"], 4);
+        assert_eq!(report["device_count"], 1);
+        assert_eq!(report["devices"][0]["methods"][0]["trace_count"], 2);
+        assert!(!String::from_utf8(bytes).unwrap().contains(MAC));
+
+        let mut overlap = study.clone();
+        overlap["traces"][1]["end"] = json!(boundary + Duration::milliseconds(1));
+        assert!(export_error(&db, overlap)
+            .await
+            .contains("overlapping windows"));
+        study["traces"][1]["device_id"] = json!("another-id");
+        assert!(export_error(&db, study).await.contains("one-to-one"));
     }
 
     async fn export_error(db: &PgPool, study_json: serde_json::Value) -> String {
@@ -640,12 +724,12 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../../migrations")]
-    async fn rejects_a_study_that_is_not_a_lab_schema_1_window(db: PgPool) {
+    async fn rejects_a_study_that_is_not_a_lab_window(db: PgPool) {
         let mut study = minimal_study();
         study["dataset"]["kind"] = serde_json::json!("synthetic");
         assert!(export_error(&db, study)
             .await
-            .contains("schema_version 1 or 2, dataset.kind lab"));
+            .contains("schema_version 1, 2 or 3, dataset.kind lab"));
     }
 
     #[sqlx::test(migrations = "../../migrations")]

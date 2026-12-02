@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::departure_windows::{DepartureWindow, Label};
+use crate::departure_windows::{self, DepartureWindow, Label};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +51,8 @@ impl Default for Policy {
 #[serde(deny_unknown_fields)]
 pub(super) struct Trace {
     pub device_id: String,
+    #[serde(default, deserialize_with = "departure_windows::deserialize_window_id")]
+    pub window_id: Option<String>,
     pub interface: String,
     pub duration_ms: u64,
     pub observations: Vec<Observation>,
@@ -100,11 +102,17 @@ pub struct Report {
     pub(super) methodology: String,
     pub(super) traces: Vec<TraceReport>,
     pub(super) aggregate: Vec<AggregateReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) devices: Option<Vec<DeviceReport>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) device_count: Option<usize>,
 }
 
 #[derive(Serialize)]
 pub(super) struct TraceReport {
     pub device_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_id: Option<String>,
     pub interface: String,
     pub duration_ms: u64,
     pub methods: Vec<MethodReport>,
@@ -118,6 +126,12 @@ pub(super) struct MethodReport {
     pub detection: DetectionSummary,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bounded_departures: Vec<BoundedDeparture>,
+}
+
+#[derive(Serialize)]
+pub(super) struct DeviceReport {
+    pub device_id: String,
+    pub methods: Vec<AggregateReport>,
 }
 
 #[derive(Serialize)]

@@ -4,7 +4,10 @@ mod model;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
 
 use crate::departure_windows::{self, State};
 use argowei_api::presence::PresencePolicy;
@@ -24,6 +27,7 @@ pub fn replay_json(input: &[u8]) -> Result<Report, String> {
         .iter()
         .map(|trace| TraceReport {
             device_id: trace.device_id.clone(),
+            window_id: trace.window_id.clone(),
             interface: trace.interface.clone(),
             duration_ms: trace.duration_ms,
             methods: METHODS
@@ -32,14 +36,47 @@ pub fn replay_json(input: &[u8]) -> Result<Report, String> {
                 .collect(),
         })
         .collect();
-    let aggregate = METHODS
+    let aggregate = aggregate_methods(traces.iter());
+    let devices: Option<Vec<_>> = (input.schema_version == 4).then(|| {
+        let mut groups = BTreeMap::<&str, Vec<&TraceReport>>::new();
+        for trace in &traces {
+            groups.entry(&trace.device_id).or_default().push(trace);
+        }
+        groups
+            .into_iter()
+            .map(|(device_id, traces)| DeviceReport {
+                device_id: device_id.to_owned(),
+                methods: aggregate_methods(traces.iter().copied()),
+            })
+            .collect()
+    });
+    Ok(Report {
+        schema_version: input.schema_version.max(2),
+        dataset: input.dataset,
+        policy: input.policy,
+        methodology: if input.schema_version >= 3 {
+            format!("{METHODOLOGY} {WINDOW_METHODOLOGY}")
+        } else {
+            METHODOLOGY.to_owned()
+        },
+        traces,
+        aggregate,
+        device_count: devices.as_ref().map(Vec::len),
+        devices,
+    })
+}
+
+fn aggregate_methods<'a>(
+    traces: impl ExactSizeIterator<Item = &'a TraceReport> + Clone,
+) -> Vec<AggregateReport> {
+    METHODS
         .iter()
         .enumerate()
         .map(|(index, method)| {
             let mut metrics = Metrics::default();
             let mut departures = Vec::new();
             let mut bounded = BoundedDetectionSummary::default();
-            for trace in &traces {
+            for trace in traces.clone() {
                 let result = &trace.methods[index];
                 metrics.add(&result.metrics);
                 departures.extend(&result.departures);
@@ -60,24 +97,12 @@ pub fn replay_json(input: &[u8]) -> Result<Report, String> {
                 bounded_detection: (bounded.departures > 0).then_some(bounded),
             }
         })
-        .collect();
-    Ok(Report {
-        schema_version: input.schema_version.max(2),
-        dataset: input.dataset,
-        policy: input.policy,
-        methodology: if input.schema_version >= 3 {
-            format!("{METHODOLOGY} {WINDOW_METHODOLOGY}")
-        } else {
-            METHODOLOGY.to_owned()
-        },
-        traces,
-        aggregate,
-    })
+        .collect()
 }
 
 fn validate(input: &Input) -> Result<(), String> {
-    if !matches!(input.schema_version, 1..=3) {
-        return Err("schema_version must be 1, 2 or 3".into());
+    if !matches!(input.schema_version, 1..=4) {
+        return Err("schema_version must be 1, 2, 3 or 4".into());
     }
     for (name, value) in [
         ("dataset.id", &input.dataset.id),
@@ -102,8 +127,15 @@ fn validate(input: &Input) -> Result<(), String> {
     for trace in &input.traces {
         nonempty("device_id", &trace.device_id)?;
         nonempty("interface", &trace.interface)?;
-        if !ids.insert(&trace.device_id) {
-            return Err(format!("duplicate device_id: {}", trace.device_id));
+        let (key, id) = match (input.schema_version, &trace.window_id) {
+            (4, Some(id)) => ("window_id", id),
+            (4, None) => return Err("window_id is required in schema_version 4".into()),
+            (_, Some(_)) => return Err("window_id requires schema_version 4".into()),
+            (_, None) => ("device_id", &trace.device_id),
+        };
+        nonempty(key, id)?;
+        if !ids.insert(id) {
+            return Err(format!("duplicate {key}: {id}"));
         }
         if trace.duration_ms == 0 {
             return Err("duration_ms must be positive".into());
