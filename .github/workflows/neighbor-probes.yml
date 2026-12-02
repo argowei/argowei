@@ -1,0 +1,30 @@
+name: Offline neighbor probes
+
+on:
+  pull_request:
+    paths: &paths
+      - "scripts/neighbor_probe_summary.py"
+      - "scripts/tests/test_neighbor_probe_summary.py"
+      - ".github/workflows/neighbor-probes.yml"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install TShark
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark
+          tshark --version
+      - name: Verify offline decoding and aggregate output
+        run: python3 -m unittest scripts.tests.test_neighbor_probe_summary
