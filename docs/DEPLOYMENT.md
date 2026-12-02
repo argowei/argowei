@@ -88,18 +88,15 @@ docker compose -f docker-compose.yml -f docker-compose.release.yml pull
 docker compose -f docker-compose.yml -f docker-compose.release.yml up -d --no-build
 ```
 
-For an experiment, use the `argowei-images.env` asset from that release.
+For an experiment, use the `argowei-images.compose.yml` asset from that release.
 It pins the API and dashboard to their multi-platform image digests. Save it
 next to the Compose files and keep a copy with the experiment records.
 
 ```bash
-docker compose --env-file .env --env-file argowei-images.env \
-  -f docker-compose.yml -f docker-compose.release.yml pull
-docker compose --env-file .env --env-file argowei-images.env \
-  -f docker-compose.yml -f docker-compose.release.yml up -d --no-build
+docker compose -f docker-compose.yml -f argowei-images.compose.yml pull
+docker compose -f docker-compose.yml -f argowei-images.compose.yml up -d --no-build
 ```
 
-The explicit image references take precedence over `ARGOWEI_IMAGE_TAG`.
 The PostgreSQL image uses the tag in the base Compose file. Record its resolved
 digest as well if your experiment depends on the database image.
 
