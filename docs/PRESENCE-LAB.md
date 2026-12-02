@@ -9,6 +9,9 @@ independent ground truth or establish field accuracy.
 
 ## Before recording
 
+For physical-device measurements, record the sampling and analysis decisions
+in the [field study plan](PRESENCE-FIELD-STUDY.md) before the evaluation run.
+
 1. Define the reference state in writing. A useful first experiment defines
    `online` as a controlled device being connected to the test LAN, regardless
    of whether it answers ARP. Record sleep and power state separately.
