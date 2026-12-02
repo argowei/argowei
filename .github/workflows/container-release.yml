@@ -5,7 +5,9 @@ on:
     paths:
       - ".github/workflows/container-release.yml"
       - "scripts/container-release.sh"
+      - "docker-compose.yml"
       - "docker-compose.release.yml"
+      - "Cargo.toml"
   push:
     tags: ["v*"]
   workflow_dispatch:
@@ -47,13 +49,24 @@ jobs:
             fi
             git merge-base --is-ancestor HEAD refs/remotes/origin/main
           fi
-          export ARGOWEI_IMAGE_TAG="$tag"
-          docker compose -f docker-compose.yml -f docker-compose.release.yml config --format json |
-            jq -e --arg tag "$tag" '
-              .services.backend.image == ("ghcr.io/argowei/argowei-api:" + $tag)
-              and .services.frontend.image == ("ghcr.io/argowei/argowei-dashboard:" + $tag)
-              and (.services.backend.build == null and .services.frontend.build == null)
-            ' >/dev/null
+          validate_model() {
+            local api=$1 dashboard=$2 override=$3
+            shift 3
+            docker compose "$@" -f docker-compose.yml -f "$override" config --format json |
+              jq -e --arg api "$api" --arg dashboard "$dashboard" '
+                .services.backend.image == $api and .services.frontend.image == $dashboard
+                and (.services.backend.build == null and .services.frontend.build == null)
+              ' >/dev/null
+          }
+          printf 'ARGOWEI_IMAGE_TAG=%s\n' "$tag" > "$RUNNER_TEMP/release-tag.env"
+          validate_model "ghcr.io/argowei/argowei-api:$tag" "ghcr.io/argowei/argowei-dashboard:$tag" \
+            docker-compose.release.yml --env-file "$RUNNER_TEMP/release-tag.env"
+          api_digest=$(printf 'sha256:%064d' 1)
+          dashboard_digest=$(printf 'sha256:%064d' 2)
+          image_compose="$RUNNER_TEMP/argowei-images.compose.yml"
+          bash scripts/container-release.sh image-compose "$api_digest" "$dashboard_digest" > "$image_compose"
+          validate_model "ghcr.io/argowei/argowei-api@$api_digest" "ghcr.io/argowei/argowei-dashboard@$dashboard_digest" \
+            "$image_compose"
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
 
   images:
@@ -199,8 +212,9 @@ jobs:
           if grep -Fxq 'published=true' "$GITHUB_OUTPUT"; then
             exit 0
           fi
-          [[ "$API_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$DASHBOARD_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          notes=$(printf 'Linux amd64 and arm64 images\n\n- API: `%s`\n- Dashboard: `%s`\n' \
+          image_compose="$RUNNER_TEMP/argowei-images.compose.yml"
+          bash scripts/container-release.sh image-compose "$API_DIGEST" "$DASHBOARD_DIGEST" > "$image_compose"
+          notes=$(printf 'Linux amd64 and arm64 images\n\n- API: `%s`\n- Dashboard: `%s`\n\nUse the attached `argowei-images.compose.yml` with `docker-compose.yml` to deploy these exact images.\n' \
             "ghcr.io/argowei/argowei-api@$API_DIGEST" "ghcr.io/argowei/argowei-dashboard@$DASHBOARD_DIGEST")
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --notes "$notes"
+            --notes "$notes" "$image_compose"
