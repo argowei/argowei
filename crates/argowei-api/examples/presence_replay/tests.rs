@@ -393,7 +393,9 @@ fn repeated_windows_are_grouped_without_inflating_device_count() {
 
 #[test]
 fn rejects_ambiguous_unknown_and_out_of_range_inputs() {
-    let mut cases = Vec::new();
+    let mut null_id = input();
+    null_id["traces"][0]["window_id"] = json!(null);
+    let mut cases = vec![null_id];
     let mut change = |path: &[&str], invalid: Value| {
         let mut value = input();
         let mut target = &mut value;

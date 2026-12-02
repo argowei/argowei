@@ -1,4 +1,12 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// Missing IDs are allowed by older schemas, but explicit IDs must be strings.
+pub fn deserialize_window_id<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

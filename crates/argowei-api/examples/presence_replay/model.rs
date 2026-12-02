@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::departure_windows::{DepartureWindow, Label};
+use crate::departure_windows::{self, DepartureWindow, Label};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +51,7 @@ impl Default for Policy {
 #[serde(deny_unknown_fields)]
 pub(super) struct Trace {
     pub device_id: String,
+    #[serde(default, deserialize_with = "departure_windows::deserialize_window_id")]
     pub window_id: Option<String>,
     pub interface: String,
     pub duration_ms: u64,

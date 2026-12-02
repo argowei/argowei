@@ -31,8 +31,10 @@ temporal question. State which devices are shared in that case.
 
 Use unique window identifiers and a consistent device pseudonym for
 repetitions. Study version 3 exports the windows together, and replay version
-4 produces per-device summaries. [Lab export format](PRESENCE-LAB.md#export) Plan comparable warm-up periods or declare cold-start runs. Every
-trace starts with an unknown prediction. [Replay semantics](PRESENCE-REPLAY.md#replay-semantics)
+4 produces per-device summaries. [Lab export format](PRESENCE-LAB.md#export)
+
+Plan comparable warm-up periods or declare cold-start runs. Every trace starts
+with an unknown prediction. [Replay semantics](PRESENCE-REPLAY.md#replay-semantics)
 
 ## Report and publish
 

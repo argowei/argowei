@@ -46,7 +46,7 @@ pub fn replay_json(input: &[u8]) -> Result<Report, String> {
             .into_iter()
             .map(|(device_id, traces)| DeviceReport {
                 device_id: device_id.to_owned(),
-                methods: aggregate_methods(traces.into_iter()),
+                methods: aggregate_methods(traces.iter().copied()),
             })
             .collect()
     });

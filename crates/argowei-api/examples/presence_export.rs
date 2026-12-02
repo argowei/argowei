@@ -49,6 +49,7 @@ struct Dataset {
 #[serde(deny_unknown_fields)]
 struct Window {
     device_id: String,
+    #[serde(default, deserialize_with = "departure_windows::deserialize_window_id")]
     window_id: Option<String>,
     mac_address: String,
     interface: String,
