@@ -122,6 +122,8 @@ dependencies = [
  "argowei-collector",
  "argowei-core",
  "clap",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -507,3 +507,29 @@ sqlx migrate add describe_the_change
 Cargo rebuilds the API when `migrations/` changes. For manual inspection or repair, run
 `sqlx migrate info` or `sqlx migrate run` against the intended database.
 
+
+## Passive neighbor snapshots
+
+`argowei neighbors` reads Linux's IPv4 and IPv6 neighbor cache through
+iproute2. It sends no packets. Use the offline mode for saved JSON snapshots
+from the same host and network namespace.
+
+```bash
+argowei neighbors
+argowei neighbors --input current.json --previous baseline.json
+```
+
+Save inputs with `ip -j neigh show` and record their collection times
+separately. The JSON report preserves interface, address family, and kernel
+states. `probe_state_entries` counts distinct observations in the kernel's
+`PROBE` state. It is not a count of packets or remote probe attempts.
+Unresolved entries are kept with an empty MAC field, and stale entries
+remain cache observations. [IPv6 Neighbor Discovery, RFC 4861](https://www.rfc-editor.org/rfc/rfc4861.html#section-7.3)
+
+The comparison reports a changed mapping when the same IP and interface
+each have one valid MAC in both snapshots and those MACs differ. Multiple
+valid MACs in current input are reported as conflicting evidence. These
+signals warrant investigation, since a legitimate address reassignment can
+also change a mapping. The tool does not update inventory presence or
+classify a change as proven spoofing. Keep raw IP and MAC addresses private
+unless the data has been reviewed for publication.
