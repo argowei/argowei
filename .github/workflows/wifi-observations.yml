@@ -1,0 +1,34 @@
+name: Offline Wi-Fi observations
+
+on:
+  pull_request:
+    paths: &paths
+      - "scripts/wifi_observations.py"
+      - "scripts/tests/test_wifi_observations.py"
+      - "docs/evidence/wifi.*.json"
+      - ".github/workflows/wifi-observations.yml"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify parsing, assessment and the synthetic replay
+        run: python3 -m unittest scripts.tests.test_wifi_observations
+      - name: Reproduce the published replay report
+        shell: bash
+        run: |
+          python3 scripts/wifi_observations.py replay \
+            docs/evidence/wifi.synthetic-policy.json \
+            docs/evidence/wifi.synthetic-replay.json \
+            --reference docs/evidence/wifi.synthetic-reference.json \
+            | diff - docs/evidence/wifi.synthetic-report.json

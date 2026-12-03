@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "windows": [
+    {"id": "first", "start_ms": 0, "end_ms": 5000, "frequency_mhz": 5180, "state": "observed"},
+    {"id": "gap", "start_ms": 5000, "end_ms": 7000, "frequency_mhz": 5180, "state": "gap"},
+    {"id": "second", "start_ms": 7500, "end_ms": 12500, "frequency_mhz": 5180, "state": "observed"},
+    {"id": "third", "start_ms": 12500, "end_ms": 15500, "frequency_mhz": 2412, "state": "observed"}
+  ],
+  "observations": [
+    {
+      "window": "first", "at_ms": 1000, "ssid": "Synthetic Research WLAN",
+      "bssid": "02:00:00:00:10:01", "frequency_mhz": 5180,
+      "security": {"protocols": ["rsn"], "akms": ["SAE"], "pmf": "required", "complete": true}
+    },
+    {
+      "window": "first", "at_ms": 2000, "ssid": "Synthetic Research WLAN",
+      "bssid": "02:00:00:00:10:02", "frequency_mhz": 5180,
+      "security": {"protocols": ["rsn"], "akms": ["FT/SAE", "SAE"], "pmf": "required", "complete": true}
+    },
+    {
+      "window": "first", "at_ms": 3000, "ssid": "Outside the monitored scope",
+      "bssid": "02:00:00:00:20:01", "frequency_mhz": 5180,
+      "security": {"protocols": ["open"], "akms": [], "pmf": "unknown", "complete": true}
+    },
+    {
+      "window": "second", "at_ms": 7800, "ssid": "Synthetic Research WLAN",
+      "bssid": "02:00:00:00:10:03", "frequency_mhz": 5180,
+      "security": {"protocols": ["rsn"], "akms": ["PSK", "SAE"], "pmf": "capable", "complete": true}
+    },
+    {
+      "window": "second", "at_ms": 8100, "ssid": "Synthetic Research WLAN",
+      "bssid": "02:00:00:00:10:03", "frequency_mhz": 5180,
+      "security": {"protocols": ["rsn"], "akms": ["SAE", "PSK"], "pmf": "capable", "complete": true}
+    },
+    {
+      "window": "third", "at_ms": 13000, "ssid": "Synthetic Research WLAN",
+      "bssid": "02:00:00:00:10:04", "frequency_mhz": 2412,
+      "security": {"protocols": ["unknown"], "akms": [], "pmf": "unknown", "complete": false}
+    }
+  ]
+}
