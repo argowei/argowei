@@ -533,3 +533,24 @@ signals warrant investigation, since a legitimate address reassignment can
 also change a mapping. The tool does not update inventory presence or
 classify a change as proven spoofing. Keep raw IP and MAC addresses private
 unless the data has been reviewed for publication.
+
+## Topology and live inventory
+
+The signed-in `GET /api/observations` endpoint serves evidence for configured
+discovery interfaces in the server's network namespace. The topology links
+devices to their last recorded discovery interface and shows when they were
+seen. It does not derive connections between third-party devices.
+
+With Linux and iproute2 available (included in the API container), Argowei
+reads the neighbor cache, default routes and established local TCP sockets.
+These reads do not send probes or change the interface. A default-route
+gateway label requires a matching neighbor IP and MAC on the same interface.
+A TCP count is the number of local sockets whose peer matches a cached
+neighbor and whose local address is assigned to the observation interface.
+This association does not identify the path taken by the socket. A
+stale cache entry does not confirm that a device is online.
+
+The response contains evidence for inventory devices, not raw socket
+endpoints or unknown neighbors. When iproute2 or a live source is
+unavailable, the dashboard can still show recorded discovery. The static
+demo uses synthetic observations and has no access to the visitor's network.

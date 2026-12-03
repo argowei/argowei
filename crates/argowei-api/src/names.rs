@@ -23,6 +23,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
 use crate::config::Settings;
+use crate::device_classification::classify_device;
 use crate::events;
 
 /// A device without any name is looked up again after this fraction of the
@@ -287,11 +288,12 @@ async fn refresh_displayed_name(
 
     // Locked so two lookups of the same device cannot both see the old name
     // and both record the rename.
-    let (current_name, current_source): (String, Option<String>) =
-        sqlx::query_as("SELECT name, name_source FROM devices WHERE id = $1 FOR UPDATE")
-            .bind(device_id)
-            .fetch_one(&mut **tx)
-            .await?;
+    let (current_name, current_source, mac): (String, Option<String>, String) = sqlx::query_as(
+        "SELECT name, name_source, mac_address FROM devices WHERE id = $1 FOR UPDATE",
+    )
+    .bind(device_id)
+    .fetch_one(&mut **tx)
+    .await?;
     if current_name == name && current_source.as_deref() == Some(source.as_str()) {
         return Ok(false);
     }
@@ -302,6 +304,8 @@ async fn refresh_displayed_name(
         .bind(source.as_str())
         .execute(&mut **tx)
         .await?;
+
+    classify_device(tx, device_id, &mac, Some(name)).await?;
 
     let renamed = current_name != name;
     if renamed {

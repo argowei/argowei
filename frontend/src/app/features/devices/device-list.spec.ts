@@ -54,6 +54,9 @@ describe('DeviceList', () => {
     fixture.detectChanges();
     await sleep();
 
+    for (const observation of http.match('/api/observations')) {
+      observation.flush({ checkedAt: null, interfaces: [] });
+    }
     const list = http.expectOne('/api/devices');
     // Answer groups first: forkJoin cancels the other request once one fails.
     http.expectOne('/api/groups').flush(groups);
@@ -147,8 +150,8 @@ describe('DeviceList', () => {
 
   it('shows the device type in its own column', async () => {
     const r = await render();
-    const types = Array.from(r.el.querySelectorAll('tbody td.col-type')).map((td) =>
-      td.textContent?.trim(),
+    const types = Array.from(r.el.querySelectorAll('tbody td.col-type > span:first-child')).map(
+      (td) => td.textContent?.trim(),
     );
 
     expect(types).toEqual(['Printer', 'IoT device', 'Unknown']);
@@ -241,7 +244,7 @@ describe('DeviceList', () => {
     r.fixture.detectChanges();
     expect(names(r.el)).toEqual(['Living room TV', 'Office printer', 'Phone']);
     expect(header('Name').getAttribute('aria-sort')).toBe('ascending');
-    expect(header('Status').getAttribute('aria-sort')).toBe('none');
+    expect(header('Recorded status').getAttribute('aria-sort')).toBe('none');
 
     header('Name').querySelector('button')!.click();
     r.fixture.detectChanges();
@@ -257,20 +260,20 @@ describe('DeviceList', () => {
       )!;
 
     // Two of the three fixtures are online, and the phone is offline.
-    expect(tile('Online').textContent).toContain('2');
-    expect(tile('Offline').textContent).toContain('1');
+    expect(tile('Recorded online').textContent).toContain('2');
+    expect(tile('Recorded offline').textContent).toContain('1');
 
-    tile('Offline').click();
+    tile('Recorded offline').click();
     r.fixture.detectChanges();
     expect(names(r.el)).toEqual(['Phone']);
-    expect(tile('Offline').getAttribute('aria-pressed')).toBe('true');
+    expect(tile('Recorded offline').getAttribute('aria-pressed')).toBe('true');
 
     // Clicking the active tile again returns to the unfiltered list, so a tile
     // is a toggle rather than a one-way trip.
-    tile('Offline').click();
+    tile('Recorded offline').click();
     r.fixture.detectChanges();
     expect(names(r.el)).toHaveLength(3);
-    expect(tile('Offline').getAttribute('aria-pressed')).toBe('false');
+    expect(tile('Recorded offline').getAttribute('aria-pressed')).toBe('false');
   });
 
   it('offers no summary before any device is known', async () => {

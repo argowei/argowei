@@ -37,95 +37,99 @@ import { ScanPorts } from './scan-ports';
   selector: 'app-device-scans',
   imports: [ScanPorts, ScanDiff, TimeAgoPipe],
   template: `
-    <div class="card">
-      <h2>Start a scan</h2>
-      <form class="start" (submit)="$event.preventDefault(); start()">
-        <div class="field">
-          <label for="scan-profile">Profile</label>
-          <select id="scan-profile" (change)="pick($event)">
-            @for (p of profiles; track p) {
-              <option [value]="p" [selected]="profile() === p">{{ profileLabels[p] }}</option>
-            }
-          </select>
-        </div>
-        <button type="submit" [disabled]="starting() || active() !== null">
-          {{ starting() ? 'Starting…' : 'Start scan' }}
-        </button>
-      </form>
-      <p class="hint">
-        Scans only reach this device's address on the local network and run without special
-        privileges (TCP connect scans, no OS detection). Firewalls can hide ports, so a missing port
-        is not proof that nothing listens.
-      </p>
-      @if (startError()) {
-        <p class="error" role="alert">{{ startError() }}</p>
-      }
-    </div>
+    <div class="controls">
+      <div class="card">
+        <h2>Start a scan</h2>
+        <form class="start" (submit)="$event.preventDefault(); start()">
+          <div class="field">
+            <label for="scan-profile">Profile</label>
+            <select id="scan-profile" (change)="pick($event)">
+              @for (p of profiles; track p) {
+                <option [value]="p" [selected]="profile() === p">{{ profileLabels[p] }}</option>
+              }
+            </select>
+          </div>
+          <button type="submit" [disabled]="starting() || active() !== null">
+            {{ starting() ? 'Starting…' : 'Start scan' }}
+          </button>
+        </form>
+        <p class="hint">
+          Scans only reach this device's address on the local network and run without special
+          privileges (TCP connect scans, no OS detection). Firewalls can hide ports, so a missing
+          port is not proof that nothing listens.
+        </p>
+        @if (startError()) {
+          <p class="error" role="alert">{{ startError() }}</p>
+        }
+      </div>
 
-    <div class="card">
-      <h2>History</h2>
-      @if (loading()) {
-        <p class="state" role="status">Loading scans…</p>
-      } @else if (loadError() && !scans().length) {
-        <div class="state" role="alert">
-          <p>Could not load the scans. {{ loadError() }}</p>
-          <button type="button" (click)="reload()">Retry</button>
-        </div>
-      } @else if (!scans().length) {
-        <p class="muted">This device has not been scanned yet.</p>
-      } @else {
-        <table class="compact history">
-          <thead>
-            <tr>
-              <th scope="col">Started</th>
-              <th scope="col">Profile</th>
-              <th scope="col">Status</th>
-              <th scope="col" class="col-open">Open</th>
-              <th scope="col"><span class="visually-hidden">Actions</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (scan of scans(); track scan.id) {
-              <tr [class.selected]="selectedId() === scan.id">
-                <td [title]="scan.created_at">{{ scan.created_at | timeAgo }}</td>
-                <td>{{ scan.profile }}</td>
-                <td>
-                  <span class="pill" [class]="'st-' + scan.status">{{
-                    statusLabels[scan.status]
-                  }}</span>
-                </td>
-                <td class="col-open">{{ scan.status === 'completed' ? scan.open_ports : '—' }}</td>
-                <td class="actions">
-                  <button
-                    type="button"
-                    class="secondary"
-                    [attr.aria-pressed]="selectedId() === scan.id"
-                    (click)="select(scan.id)"
-                  >
-                    Show
-                  </button>
-                  @if (isActive(scan)) {
+      <div class="card">
+        <h2>History</h2>
+        @if (loading()) {
+          <p class="state" role="status">Loading scans…</p>
+        } @else if (loadError() && !scans().length) {
+          <div class="state" role="alert">
+            <p>Could not load the scans. {{ loadError() }}</p>
+            <button type="button" (click)="reload()">Retry</button>
+          </div>
+        } @else if (!scans().length) {
+          <p class="muted">This device has not been scanned yet.</p>
+        } @else {
+          <table class="compact history">
+            <thead>
+              <tr>
+                <th scope="col">Started</th>
+                <th scope="col">Profile</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="col-open">Open</th>
+                <th scope="col"><span class="visually-hidden">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (scan of scans(); track scan.id) {
+                <tr [class.selected]="selectedId() === scan.id">
+                  <td [title]="scan.created_at">{{ scan.created_at | timeAgo }}</td>
+                  <td>{{ scan.profile }}</td>
+                  <td>
+                    <span class="pill" [class]="'st-' + scan.status">{{
+                      statusLabels[scan.status]
+                    }}</span>
+                  </td>
+                  <td class="col-open">
+                    {{ scan.status === 'completed' ? scan.open_ports : '—' }}
+                  </td>
+                  <td class="actions">
                     <button
                       type="button"
                       class="secondary"
-                      [disabled]="cancelling()"
-                      (click)="cancel(scan)"
+                      [attr.aria-pressed]="selectedId() === scan.id"
+                      (click)="select(scan.id)"
                     >
-                      Cancel
+                      Show
                     </button>
-                  }
-                </td>
-              </tr>
-            }
-          </tbody>
-        </table>
-      }
+                    @if (isActive(scan)) {
+                      <button
+                        type="button"
+                        class="secondary"
+                        [disabled]="cancelling()"
+                        (click)="cancel(scan)"
+                      >
+                        Cancel
+                      </button>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        }
+      </div>
     </div>
 
     @if (selected(); as scan) {
       <div class="card result" aria-live="polite">
         <h2>Scan of {{ scan.target_ip }} ({{ scan.profile }})</h2>
-        <p class="muted">
+        <p class="muted meta">
           Requested by {{ scan.requested_by }}
           @if (scan.finished_at) {
             · finished <span [title]="scan.finished_at">{{ scan.finished_at | timeAgo }}</span>
@@ -138,22 +142,26 @@ import { ScanPorts } from './scan-ports';
           @case ('completed') {
             <app-scan-ports [ports]="scan.ports" />
             @if (comparable().length) {
-              <h3>Changes</h3>
-              <label for="scan-against">Compare with</label>
-              <select id="scan-against" (change)="compareWith($event)">
-                @for (other of comparable(); track other.id) {
-                  <option [value]="other.id" [selected]="against() === other.id">
-                    {{ other.profile }} scan, {{ other.created_at | timeAgo }}
-                  </option>
+              <div class="changes">
+                <div class="changes-head">
+                  <h3>Changes</h3>
+                  <label for="scan-against">Compare with</label>
+                  <select id="scan-against" (change)="compareWith($event)">
+                    @for (other of comparable(); track other.id) {
+                      <option [value]="other.id" [selected]="against() === other.id">
+                        {{ other.profile }} scan, {{ other.created_at | timeAgo }}
+                      </option>
+                    }
+                  </select>
+                </div>
+                @if (comparison(); as c) {
+                  <app-scan-diff [comparison]="c" />
+                } @else if (compareError()) {
+                  <p class="error" role="alert">{{ compareError() }}</p>
+                } @else {
+                  <p class="muted" role="status">Comparing…</p>
                 }
-              </select>
-              @if (comparison(); as c) {
-                <app-scan-diff [comparison]="c" />
-              } @else if (compareError()) {
-                <p class="error" role="alert">{{ compareError() }}</p>
-              } @else {
-                <p class="muted" role="status">Comparing…</p>
-              }
+              </div>
             }
           }
           @case ('queued') {
@@ -167,18 +175,68 @@ import { ScanPorts } from './scan-ports';
           }
         }
       </div>
+    } @else {
+      <div class="card result empty">
+        <p class="muted">Pick a scan from the history to see its ports.</p>
+      </div>
     }
   `,
   styles: `
     :host {
       display: grid;
+      grid-template-columns: minmax(19rem, 25rem) minmax(0, 1fr);
       gap: 1rem;
+      align-items: start;
+      width: 100%;
+      margin-top: 1rem;
+    }
+    .controls {
+      display: grid;
+      gap: 1rem;
+      min-width: 0;
+    }
+    @media (max-width: 1050px) {
+      :host {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+    .result .meta {
+      margin: 0 0 1rem;
+      font-size: 0.85rem;
+    }
+    .result.empty {
+      display: grid;
+      place-items: center;
+      min-height: 12rem;
+      border-style: dashed;
+    }
+    .changes {
+      margin-top: 1.2rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+    }
+    .changes-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem 0.8rem;
+    }
+    .changes-head h3 {
+      margin: 0 auto 0 0 !important;
+    }
+    .changes-head label {
+      margin: 0;
+    }
+    .changes-head select {
+      padding: 0.4rem 0.6rem;
     }
     .card {
-      padding: 1.4rem;
+      width: auto;
+      padding: 1.25rem;
       border: 1px solid var(--border);
-      border-radius: 0.8rem;
+      border-radius: var(--radius);
       background: var(--bg-card);
+      box-shadow: var(--shadow);
       min-width: 0;
     }
     .card h3 {
@@ -225,8 +283,9 @@ import { ScanPorts } from './scan-ports';
       background: var(--bg-input);
     }
     .pill.st-completed {
-      color: var(--accent);
-      border-color: var(--accent);
+      color: var(--live);
+      border-color: transparent;
+      background: var(--live-surface);
     }
     .pill.st-running,
     .pill.st-queued {

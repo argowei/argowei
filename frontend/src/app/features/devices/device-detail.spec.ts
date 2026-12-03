@@ -199,16 +199,16 @@ describe('DeviceDetail', () => {
       o.textContent?.trim(),
     );
 
-    expect(options[0]).toBe('Automatic (Printer, 70 %)');
+    expect(options[0]).toBe('Automatic (Printer · 70/100)');
     expect(options).toContain('Router');
     expect(el.querySelector<HTMLSelectElement>('#type')!.selectedOptions[0].textContent).toContain(
       'Automatic',
     );
-    expect(el.textContent).toContain('70 % sure');
+    expect(el.textContent).toContain('Inferred · 70/100');
     const why = el.querySelector('.evidence')!.textContent;
     expect(why).toContain('Manufacturer');
     expect(why).toContain('Brother Industries');
-    expect(why).toContain('+70 %');
+    expect(why).toContain('rule weight 70/100');
   });
 
   it('says so when there is nothing to base a type on', async () => {
@@ -222,8 +222,10 @@ describe('DeviceDetail', () => {
     );
 
     expect(el.querySelector('.evidence')).toBeNull();
-    expect(el.textContent).toContain('Nothing recognisable yet');
-    expect(el.querySelector('#type option')!.textContent?.trim()).toBe('Automatic (unknown)');
+    expect(el.textContent).toContain('No classification rules matched');
+    expect(el.querySelector('#type option')!.textContent?.trim()).toBe(
+      'Automatic (insufficient evidence)',
+    );
   });
 
   it('sends the override when a type is picked and shows who set it', async () => {
@@ -247,7 +249,7 @@ describe('DeviceDetail', () => {
     });
     r.fixture.detectChanges();
 
-    expect(r.el.textContent).toContain('set by you');
+    expect(r.el.textContent).toContain('Manual');
   });
 
   it('offers Unassigned as an ordinary group and has no "no group" option', async () => {

@@ -16,7 +16,7 @@ import { Component, input } from '@angular/core';
       color: var(--muted);
     }
     .status.online {
-      color: var(--accent);
+      color: var(--presence-online, var(--live));
     }
     .dot {
       width: 0.55rem;

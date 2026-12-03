@@ -18,23 +18,24 @@ const KIND_LABELS: Record<Evidence['kind'], string> = {
     @let inferred = device().inferred;
     @if (inferred.evidence.length) {
       <p class="muted hint">
-        The automatic guess is {{ typeLabels[inferred.device_type] }}
-        @if (inferred.device_type !== 'unknown') {
-          ({{ inferred.confidence }} % sure)
+        @if (inferred.device_type === 'unknown') {
+          The available signals were too weak to infer a type.
+        } @else {
+          Argowei inferred {{ typeLabels[inferred.device_type] }} with a rule score of
+          {{ inferred.confidence }}/100.
         }
-        based on:
       </p>
       <ul class="evidence">
         @for (item of inferred.evidence; track $index) {
           <li>
             <strong>{{ kindLabels[item.kind] }}</strong>: {{ item.detail }} →
             {{ typeLabels[item.type] }}
-            <span class="muted">(+{{ item.weight }} %)</span>
+            <span class="muted">(rule weight {{ item.weight }}/100)</span>
           </li>
         }
       </ul>
     } @else {
-      <p class="muted">Nothing recognisable yet, so the type stays unknown.</p>
+      <p class="muted">No classification rules matched the observed signals.</p>
     }
   `,
   styles: `

@@ -11,7 +11,7 @@ import { safeReturnUrl } from '../../core/auth.guard';
   imports: [FormsModule],
   template: `
     <form class="card" (ngSubmit)="submit()">
-      <p class="eyebrow">Argowei</p>
+      <p class="auth-brand"><img src="/argowei-owl.png" width="44" height="44" alt="" /> Argowei</p>
       <h1>Sign in</h1>
 
       <label for="username">Username</label>

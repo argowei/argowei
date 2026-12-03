@@ -140,7 +140,8 @@ type Tab = (typeof TABS)[number]['id'];
                 }
               </select>
               <p class="hint">
-                Pick a type to override the automatic guess; "Automatic" goes back to it.
+                Argowei infers a type from observed evidence. Choose a type here if you want to
+                override it.
               </p>
 
               <label for="trust">Trust level</label>
@@ -203,9 +204,15 @@ type Tab = (typeof TABS)[number]['id'];
                 <dt>Type</dt>
                 <dd>
                   {{ typeLabels[d.device_type] }}
-                  <span class="pill">{{
-                    d.type_source === 'manual' ? 'set by you' : d.inferred.confidence + ' % sure'
-                  }}</span>
+                  @if (d.type_source === 'manual') {
+                    <span class="pill">Manual</span>
+                  } @else if (d.device_type !== 'unknown') {
+                    <span class="pill" title="Rule-based score out of 100">
+                      Inferred · {{ d.inferred.confidence }}/100
+                    </span>
+                  } @else {
+                    <span class="pill">Insufficient evidence</span>
+                  }
                 </dd>
                 <dt>Manufacturer</dt>
                 <dd>
@@ -256,6 +263,16 @@ type Tab = (typeof TABS)[number]['id'];
       margin: 1rem 0;
       border-bottom: 1px solid var(--border);
       overflow-x: auto;
+      scrollbar-width: none;
+    }
+    @media (max-width: 480px) {
+      .tabs {
+        gap: 0;
+      }
+      .tab {
+        padding-inline: 0.6rem !important;
+        font-size: 0.85rem;
+      }
     }
     .tab {
       margin: 0;
@@ -450,8 +467,8 @@ export class DeviceDetail {
   protected automaticLabel(device: Device): string {
     const { device_type, confidence } = device.inferred;
     return device_type === 'unknown'
-      ? 'Automatic (unknown)'
-      : `Automatic (${DEVICE_TYPE_LABELS[device_type]}, ${confidence} %)`;
+      ? 'Automatic (insufficient evidence)'
+      : `Automatic (${DEVICE_TYPE_LABELS[device_type]} · ${confidence}/100)`;
   }
 
   /** ", from mDNS" when a source named the device, nothing while it is just the MAC. */

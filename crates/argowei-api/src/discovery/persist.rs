@@ -5,12 +5,11 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Postgres, Transaction};
 
 use argowei_core::device::AddressSource;
-use argowei_core::device_type::{classify, Signals};
 use argowei_core::events::{DeviceDiscovered, DeviceOffline, DeviceOnline, Event, OfflinePolicy};
-use argowei_core::oui;
 
 use super::{ObservedHost, ScanSummary};
 use crate::alerts;
+use crate::device_classification::classify_device;
 use crate::events;
 use crate::presence::PresencePolicy;
 use crate::retention;
@@ -74,7 +73,7 @@ pub async fn record_scan(
     for host in hosts {
         let ip = host.ip.to_string();
         let device = upsert_device(&mut tx, &scan, &host.mac).await?;
-        classify_device(&mut tx, device.id, &host.mac).await?;
+        classify_device(&mut tx, device.id, &host.mac, device.hostname.as_deref()).await?;
         record_device_event(&mut tx, &scan, &device, host, &ip, &mut summary).await?;
         record_sighting(&mut tx, scan.id, device.id, &ip).await?;
         let address = upsert_address(&mut tx, device.id, &ip, seen_at).await?;
@@ -103,6 +102,7 @@ struct ScanContext<'a> {
 
 /// A device row after the upsert, with what it looked like before.
 struct UpsertedDevice {
+    hostname: Option<String>,
     id: i32,
     inserted: bool,
     /// `None` for a new device; otherwise whether it was online, and when it
@@ -155,7 +155,7 @@ async fn upsert_device(
 
     // `xmax = 0` is true only for a row this statement inserted: an upsert
     // that hit the conflict branch has the updating transaction's id there.
-    let (id, inserted): (i32, bool) = sqlx::query_as(
+    let (id, inserted, hostname): (i32, bool, Option<String>) = sqlx::query_as(
         "INSERT INTO devices \
              (name, mac_address, is_online, first_seen, last_seen, last_seen_interface) \
          VALUES ($1, $1, true, $2, $2, $3) \
@@ -166,7 +166,7 @@ async fn upsert_device(
                  THEN EXCLUDED.last_seen_interface \
                  ELSE devices.last_seen_interface END, \
              last_seen = GREATEST(devices.last_seen, EXCLUDED.last_seen) \
-         RETURNING id, (xmax = 0)",
+         RETURNING id, (xmax = 0), CASE WHEN name_source IS NOT NULL THEN name END",
     )
     .bind(mac)
     .bind(scan.seen_at)
@@ -175,6 +175,7 @@ async fn upsert_device(
     .await?;
 
     Ok(UpsertedDevice {
+        hostname,
         id,
         inserted,
         previous,
@@ -288,40 +289,6 @@ async fn upsert_address(
         inserted,
         held_by_other,
     })
-}
-
-/// Re-infers a device's type from what is known about it and stores the
-/// result. This only ever writes the *inferred* columns: a user's manual
-/// override lives in its own column and is never touched here. Skips the
-/// write when nothing changed, so a scan does not rewrite every row.
-///
-/// Discovery knows the vendor and the MAC kind; other signals
-/// ([`Signals`]) are left empty here.
-async fn classify_device(tx: &mut Tx<'_>, device_id: i32, mac: &str) -> sqlx::Result<()> {
-    let mac_info = oui::lookup(mac);
-    let classification = classify(&Signals {
-        vendor: mac_info.vendor,
-        locally_administered_mac: mac_info.locally_administered,
-        ..Signals::default()
-    });
-    let evidence = serde_json::to_value(&classification.evidence)
-        .map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
-
-    sqlx::query(
-        "UPDATE devices SET inferred_type = $2, inferred_confidence = $3, \
-             inferred_evidence = $4 \
-         WHERE id = $1 \
-           AND (inferred_type, inferred_confidence, inferred_evidence) \
-               IS DISTINCT FROM ($2, $3::smallint, $4::jsonb)",
-    )
-    .bind(device_id)
-    .bind(classification.device_type.as_str())
-    .bind(i16::from(classification.confidence))
-    .bind(evidence)
-    .execute(&mut **tx)
-    .await?;
-
-    Ok(())
 }
 
 /// Online devices last seen on this interface, but not in the scan just

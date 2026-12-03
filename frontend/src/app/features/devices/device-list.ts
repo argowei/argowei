@@ -1,12 +1,19 @@
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { Subject, catchError, forkJoin, map, merge, of, switchMap } from 'rxjs';
+import { BehaviorSubject, Subject, catchError, forkJoin, map, merge, of, switchMap } from 'rxjs';
 
 import { describeApiError } from '../../core/api-error';
 import { DEVICE_POLL_MS, DevicesService } from '../../core/devices.service';
 import { DEVICE_TYPES, DEVICE_TYPE_LABELS, Device, TRUST_LEVELS } from '../../core/device.models';
 import { Group } from '../../core/group.models';
+import {
+  Observation,
+  ObservationState,
+  ObservationSnapshot,
+  ObservationsService,
+  evidenceLabel,
+} from '../../core/observations.service';
 import { poll } from '../../core/poll';
 import { StatusIndicator } from '../../shared/status-indicator';
 import { TimeAgoPipe } from '../../shared/time-ago.pipe';
@@ -21,6 +28,8 @@ import {
 import { DeviceSummary } from './device-summary';
 import { inventoryExport } from './inventory-export';
 
+const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
+
 /**
  * All devices, filtered and sorted in the browser, refreshed every
  * `DEVICE_POLL_MS`. A failed refresh keeps the last known list on screen.
@@ -31,22 +40,38 @@ import { inventoryExport } from './inventory-export';
   template: `
     <section class="page">
       <header class="page-head">
-        <h1>Devices</h1>
-        @if (devices().length) {
-          <p class="muted" aria-live="polite">{{ shown().length }} of {{ devices().length }}</p>
-          <button
-            type="button"
-            class="secondary export"
-            [disabled]="loading() || !shown().length"
-            title="Download the displayed devices, including IP and MAC addresses"
-            (click)="download()"
-          >
-            Export JSON
-          </button>
-        }
+        <div>
+          <h1>Devices</h1>
+          <p class="page-description">
+            Review your inventory and see what the Argowei server observes.
+          </p>
+        </div>
       </header>
 
       @if (devices().length) {
+        <div class="observation-bar">
+          <div class="observation-source">
+            <span class="feed-pill" [attr.data-state]="feedState()">{{ feedLabel() }}</span>
+            <span class="observation-context">
+              {{
+                feedState() === 'unconfigured'
+                  ? 'Configure a discovery interface to see live evidence.'
+                  : 'Server neighbor cache and TCP sessions'
+              }}
+            </span>
+            @if (liveTime(); as time) {
+              <time [attr.datetime]="liveSnapshot()?.checkedAt">{{ time }}</time>
+            }
+          </div>
+          <button
+            type="button"
+            class="secondary"
+            [disabled]="feedState() === 'unconfigured'"
+            (click)="toggleLive()"
+          >
+            {{ feedState() === 'paused' ? 'Resume live' : 'Pause live' }}
+          </button>
+        </div>
         <app-device-summary
           [devices]="devices()"
           [filter]="filter()"
@@ -65,44 +90,58 @@ import { inventoryExport } from './inventory-export';
             (input)="setQuery($event)"
           />
         </div>
-        <div class="field">
-          <label for="status">Status</label>
-          <select id="status" (change)="setStatus($event)">
-            <option value="all" [selected]="filter().status === 'all'">All</option>
-            <option value="online" [selected]="filter().status === 'online'">Online</option>
-            <option value="offline" [selected]="filter().status === 'offline'">Offline</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="trust">Trust</label>
-          <select id="trust" (change)="setTrust($event)">
-            <option value="all" [selected]="filter().trust === 'all'">All</option>
-            @for (level of trustLevels; track level) {
-              <option [value]="level" [selected]="filter().trust === level">{{ level }}</option>
-            }
-          </select>
-        </div>
-        <div class="field">
-          <label for="type">Type</label>
-          <select id="type" (change)="setType($event)">
-            <option value="all" [selected]="filter().type === 'all'">All</option>
-            @for (type of deviceTypes; track type) {
-              <option [value]="type" [selected]="filter().type === type">
-                {{ typeLabels[type] }}
-              </option>
-            }
-          </select>
-        </div>
-        <div class="field">
-          <label for="group">Group</label>
-          <select id="group" (change)="setGroup($event)">
-            <option value="all" [selected]="filter().group === 'all'">All</option>
-            @for (group of groups(); track group.id) {
-              <option [value]="group.id" [selected]="filter().group === group.id">
-                {{ group.name }}
-              </option>
-            }
-          </select>
+        <button
+          type="button"
+          class="secondary filter-toggle"
+          [attr.aria-expanded]="filtersOpen()"
+          aria-controls="inventory-filters"
+          (click)="filtersOpen.set(!filtersOpen())"
+        >
+          Filters
+          @if (activeFilters(); as count) {
+            ({{ count }})
+          }
+        </button>
+        <div id="inventory-filters" class="filter-options" [class.revealed]="filtersOpen()">
+          <div class="field">
+            <label for="status">Recorded status</label>
+            <select id="status" (change)="setStatus($event)">
+              <option value="all" [selected]="filter().status === 'all'">All</option>
+              <option value="online" [selected]="filter().status === 'online'">Online</option>
+              <option value="offline" [selected]="filter().status === 'offline'">Offline</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="trust">Trust</label>
+            <select id="trust" (change)="setTrust($event)">
+              <option value="all" [selected]="filter().trust === 'all'">All</option>
+              @for (level of trustLevels; track level) {
+                <option [value]="level" [selected]="filter().trust === level">{{ level }}</option>
+              }
+            </select>
+          </div>
+          <div class="field">
+            <label for="type">Type</label>
+            <select id="type" (change)="setType($event)">
+              <option value="all" [selected]="filter().type === 'all'">All</option>
+              @for (type of deviceTypes; track type) {
+                <option [value]="type" [selected]="filter().type === type">
+                  {{ typeLabels[type] }}
+                </option>
+              }
+            </select>
+          </div>
+          <div class="field">
+            <label for="group">Group</label>
+            <select id="group" (change)="setGroup($event)">
+              <option value="all" [selected]="filter().group === 'all'">All</option>
+              @for (group of groups(); track group.id) {
+                <option [value]="group.id" [selected]="filter().group === group.id">
+                  {{ group.name }}
+                </option>
+              }
+            </select>
+          </div>
         </div>
       </form>
 
@@ -134,6 +173,20 @@ import { inventoryExport } from './inventory-export';
           </p>
         }
         <div class="table-wrap">
+          <div class="inventory-heading">
+            <h2>Inventory</h2>
+            <div class="inventory-actions">
+              <span aria-live="polite">{{ shown().length }} of {{ devices().length }} devices</span>
+              <button
+                type="button"
+                class="secondary export"
+                title="Download the displayed devices, including IP and MAC addresses"
+                (click)="download()"
+              >
+                Export JSON
+              </button>
+            </div>
+          </div>
           <table>
             <thead>
               <tr>
@@ -143,6 +196,9 @@ import { inventoryExport } from './inventory-export';
                       {{ column.label }}<span aria-hidden="true">{{ arrow(column.key) }}</span>
                     </button>
                   </th>
+                  @if (column.key === 'name') {
+                    <th scope="col">Live observation</th>
+                  }
                 }
                 <th scope="col" class="col-ip">Address</th>
               </tr>
@@ -154,10 +210,32 @@ import { inventoryExport } from './inventory-export';
                     <a [routerLink]="['/devices', device.id]">{{ device.display_name }}</a>
                     <span class="sub">{{ subtitle(device) }}</span>
                   </th>
-                  <td>
+                  <td class="col-live">
+                    @let observation = liveDevices().get(device.id);
+                    <span
+                      [class.live-positive]="
+                        observation?.tcpSessions || observation?.states?.includes('REACHABLE')
+                      "
+                      [class.live-conflict]="observation?.mappingChanged"
+                    >
+                      {{ observationLabel(observation) }}
+                    </span>
+                  </td>
+                  <td class="recorded-status">
                     <app-status-indicator [online]="device.is_online" />
                   </td>
-                  <td class="col-type">{{ typeLabels[device.device_type] }}</td>
+                  <td class="col-type">
+                    <span>{{ typeLabels[device.device_type] }}</span>
+                    @if (device.type_source === 'manual') {
+                      <span class="sub">Manual</span>
+                    } @else if (device.device_type !== 'unknown') {
+                      <span class="sub" title="Rule-based score out of 100">
+                        Inferred · {{ device.inferred.confidence }}/100
+                      </span>
+                    } @else {
+                      <span class="sub">Insufficient evidence</span>
+                    }
+                  </td>
                   <td>
                     <span class="pill" [class]="'trust-' + device.trust_level">{{
                       device.trust_level
@@ -167,7 +245,9 @@ import { inventoryExport } from './inventory-export';
                   <td class="col-seen" [title]="device.last_seen">
                     {{ device.last_seen | timeAgo }}
                   </td>
-                  <td class="col-ip">{{ address(device) }}</td>
+                  <td class="col-ip">
+                    <code>{{ address(device) }}</code>
+                  </td>
                 </tr>
               }
             </tbody>
@@ -183,8 +263,75 @@ import { inventoryExport } from './inventory-export';
       flex-wrap: wrap;
       gap: 1rem;
     }
-    .export {
-      margin-left: auto;
+    .page-description {
+      margin: 0.4rem 0 0;
+      color: var(--muted);
+    }
+    .observation-bar,
+    .inventory-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.55rem 1rem;
+    }
+    .observation-bar {
+      margin-top: 1.2rem;
+      padding: 0.55rem 0.85rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--bg-card);
+    }
+    .observation-source {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.35rem 0.7rem;
+      font-size: 0.79rem;
+      color: var(--muted);
+    }
+    .feed-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      color: var(--muted);
+    }
+    .feed-pill::before {
+      content: '';
+      width: 0.44rem;
+      height: 0.44rem;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .feed-pill[data-state='live'],
+    .live-positive {
+      color: var(--live);
+    }
+    .feed-pill[data-state='offline'],
+    .live-conflict {
+      color: var(--warn);
+    }
+    .col-live {
+      font-size: 0.8rem;
+      color: var(--muted);
+      white-space: normal;
+    }
+    .inventory-heading {
+      padding: 0.7rem 0.9rem;
+      border-bottom: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+    .inventory-actions {
+      display: flex;
+      gap: 0.55rem;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .inventory-heading h2 {
+      margin: 0;
+      color: var(--text);
+      font-size: 0.95rem;
     }
     .page-head h1 {
       margin: 0;
@@ -205,6 +352,7 @@ import { inventoryExport } from './inventory-export';
     }
     .field.grow {
       flex: 1 1 14rem;
+      max-width: 35rem;
     }
     .field label {
       margin: 0;
@@ -218,6 +366,7 @@ import { inventoryExport } from './inventory-export';
       font: inherit;
     }
     .table-wrap {
+      container: inventory / inline-size;
       overflow-x: auto;
       border: 1px solid var(--border);
       border-radius: 0.8rem;
@@ -261,7 +410,11 @@ import { inventoryExport } from './inventory-export';
     }
     th.name a {
       color: var(--text);
-      font-weight: 600;
+      font-weight: 650;
+      text-decoration: none;
+    }
+    th.name a:hover {
+      color: var(--accent);
     }
     .sub {
       display: block;
@@ -271,16 +424,98 @@ import { inventoryExport } from './inventory-export';
     code {
       font-size: 0.85em;
     }
-    @media (max-width: 900px) {
-      .col-ip,
-      .col-seen {
+    /* Phones: every device becomes a card; the header turns into sort chips,
+       so no column and no sort order is lost. */
+    @container inventory (max-width: 900px) {
+      table,
+      tbody,
+      thead {
+        display: block;
+      }
+      thead tr {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        padding: 0.7rem 0.9rem;
+        border-bottom: 1px solid var(--border);
+      }
+      thead th {
+        display: block;
+        padding: 0;
+        border: 0;
+      }
+      thead th:not(:has(button.sort)) {
         display: none;
       }
-    }
-    @media (max-width: 640px) {
-      .col-group,
-      .col-type {
-        display: none;
+      thead th button.sort {
+        padding: 0.28rem 0.65rem;
+        border: 1px solid var(--line);
+        border-radius: 1rem;
+        background: var(--bg-card);
+        min-height: 36px;
+        font-size: 0.75rem;
+      }
+      thead th[aria-sort='ascending'] button.sort,
+      thead th[aria-sort='descending'] button.sort {
+        border-color: var(--accent-border);
+        background: var(--accent-surface);
+        color: var(--text);
+      }
+      tbody tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.45rem 1rem;
+        padding: 0.9rem;
+        border-bottom: 1px solid var(--border);
+      }
+      tbody tr:last-child {
+        border-bottom: 0;
+      }
+      tbody tr > :is(th, td, .col-ip, .col-seen, .col-group, .col-type, .col-live) {
+        display: block;
+        padding: 0;
+        border: 0;
+        min-width: 0;
+        white-space: normal;
+      }
+      tbody th.name {
+        grid-column: 1;
+        grid-row: 1;
+      }
+      tbody .recorded-status {
+        grid-column: 2;
+        grid-row: 1;
+        justify-self: end;
+      }
+      tbody .col-live {
+        grid-column: 1 / -1;
+      }
+      tbody .col-type {
+        grid-column: 1;
+      }
+      tbody td:has(.pill) {
+        grid-column: 2;
+        justify-self: end;
+        align-self: start;
+      }
+      tbody .col-group,
+      tbody .col-seen {
+        font-size: 0.8rem;
+        color: var(--muted);
+      }
+      tbody .col-group::before {
+        content: 'Group · ';
+      }
+      tbody .col-seen {
+        grid-column: 2;
+        justify-self: end;
+      }
+      tbody .col-seen::before {
+        content: 'Seen ';
+      }
+      tbody .col-ip {
+        grid-column: 1 / -1;
+        color: var(--muted);
       }
     }
   `,
@@ -294,7 +529,7 @@ export class DeviceList {
   protected readonly typeLabels = DEVICE_TYPE_LABELS;
   protected readonly columns: { key: SortKey; label: string; class: string }[] = [
     { key: 'name', label: 'Name', class: 'col-name' },
-    { key: 'status', label: 'Status', class: 'col-status' },
+    { key: 'status', label: 'Recorded status', class: 'col-status' },
     { key: 'type', label: 'Type', class: 'col-type' },
     { key: 'trust', label: 'Trust', class: 'col-trust' },
     { key: 'group', label: 'Group', class: 'col-group' },
@@ -306,6 +541,11 @@ export class DeviceList {
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
   protected readonly filter = signal<DeviceFilter>(NO_FILTER);
+  protected readonly filtersOpen = signal(false);
+  protected readonly activeFilters = computed(() => {
+    const { status, trust, type, group } = this.filter();
+    return [status, trust, type, group].filter((value) => value !== 'all').length;
+  });
   protected readonly sort = signal<{ key: SortKey; direction: SortDirection }>({
     key: 'last_seen',
     direction: 'desc',
@@ -319,10 +559,43 @@ export class DeviceList {
     ),
   );
 
+  private readonly observations = inject(ObservationsService);
+  private readonly paused = new BehaviorSubject(false);
+  protected readonly feedState = signal<ObservationState>('loading');
+  protected readonly liveSnapshot = signal<ObservationSnapshot | null>(null);
+  protected readonly liveDevices = computed(() => {
+    const devices = new Map<number, Observation>();
+    for (const { devices: observed } of this.liveSnapshot()?.interfaces ?? []) {
+      for (const [id, evidence] of Object.entries(observed)) devices.set(Number(id), evidence);
+    }
+    return devices;
+  });
+  protected readonly feedLabel = computed(
+    () =>
+      ({
+        loading: 'Connecting',
+        live: 'Live',
+        offline: 'Unavailable',
+        paused: 'Paused',
+        unconfigured: 'Setup required',
+      })[this.feedState()],
+  );
+  protected readonly liveTime = computed(() => {
+    const checkedAt = this.liveSnapshot()?.checkedAt;
+    return checkedAt ? timeFormat.format(new Date(checkedAt)) : null;
+  });
+
   private readonly reloads = new Subject<void>();
   private snapshotLoadedAt: string | null = null;
 
   constructor() {
+    this.observations
+      .watch(this.paused)
+      .pipe(takeUntilDestroyed())
+      .subscribe(({ state, snapshot }) => {
+        this.feedState.set(state);
+        this.liveSnapshot.set(snapshot);
+      });
     // Polls on a timer; "Retry" triggers an immediate load. switchMap drops a
     // slow response when a newer request has started.
     merge(poll(this.pollMs), this.reloads)
@@ -351,6 +624,14 @@ export class DeviceList {
         }
         this.loading.set(false);
       });
+  }
+
+  protected toggleLive(): void {
+    this.paused.next(!this.paused.value);
+  }
+
+  protected observationLabel(observation: Observation | undefined): string {
+    return this.feedState() === 'live' ? evidenceLabel(observation) : '—';
   }
 
   protected reload(): void {
