@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "episodes": [
+    {
+      "label": "benign", "ssid": "Synthetic Research WLAN", "bssid": "02:00:00:00:10:01",
+      "frequency_mhz": 5180, "start_ms": 0, "end_ms": 5000
+    },
+    {
+      "label": "benign", "ssid": "Synthetic Research WLAN", "bssid": "02:00:00:00:10:02",
+      "frequency_mhz": 5180, "start_ms": 1500, "end_ms": 5000
+    },
+    {
+      "label": "weakened", "ssid": "Synthetic Research WLAN", "bssid": "02:00:00:00:10:03",
+      "frequency_mhz": 5180, "start_ms": 7600, "end_ms": 9500
+    },
+    {
+      "label": "weakened", "ssid": "Synthetic Research WLAN", "bssid": "02:00:00:00:10:05",
+      "frequency_mhz": 5180, "start_ms": 5100, "end_ms": 6500
+    }
+  ]
+}

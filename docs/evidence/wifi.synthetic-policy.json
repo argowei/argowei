@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "networks": [
+    {
+      "ssid": "Synthetic Research WLAN",
+      "approved_bssids": ["02:00:00:00:10:01"],
+      "allowed_akms": ["SAE", "FT/SAE"],
+      "require_pmf": true
+    }
+  ]
+}

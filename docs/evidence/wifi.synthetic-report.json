@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "source": "replay",
+  "coverage": {
+    "observed_ms": 13000,
+    "gap_ms": 2000,
+    "undeclared_ms": 500,
+    "frequencies": [
+      {
+        "frequency_mhz": 2412,
+        "observed_ms": 3000,
+        "gap_ms": 0
+      },
+      {
+        "frequency_mhz": 5180,
+        "observed_ms": 10000,
+        "gap_ms": 2000
+      }
+    ]
+  },
+  "summary": {
+    "access_points": 4,
+    "warning_advertisements": 1,
+    "inconclusive_advertisements": 1
+  },
+  "access_points": [
+    {
+      "ssid": "Synthetic Research WLAN",
+      "bssid": "02:00:00:00:10:01",
+      "approved": true,
+      "advertisements": [
+        {
+          "security": {
+            "protocols": [
+              "rsn"
+            ],
+            "akms": [
+              "SAE"
+            ],
+            "pmf": "required",
+            "complete": true
+          },
+          "first_seen_ms": 1000,
+          "last_seen_ms": 1000,
+          "frequencies_mhz": [
+            5180
+          ],
+          "observations": 1,
+          "assessment": "expected",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "ssid": "Synthetic Research WLAN",
+      "bssid": "02:00:00:00:10:02",
+      "approved": false,
+      "advertisements": [
+        {
+          "security": {
+            "protocols": [
+              "rsn"
+            ],
+            "akms": [
+              "FT/SAE",
+              "SAE"
+            ],
+            "pmf": "required",
+            "complete": true
+          },
+          "first_seen_ms": 2000,
+          "last_seen_ms": 2000,
+          "frequencies_mhz": [
+            5180
+          ],
+          "observations": 1,
+          "assessment": "notice",
+          "reasons": [
+            "unapproved_bssid"
+          ]
+        }
+      ]
+    },
+    {
+      "ssid": "Synthetic Research WLAN",
+      "bssid": "02:00:00:00:10:03",
+      "approved": false,
+      "advertisements": [
+        {
+          "security": {
+            "protocols": [
+              "rsn"
+            ],
+            "akms": [
+              "PSK",
+              "SAE"
+            ],
+            "pmf": "capable",
+            "complete": true
+          },
+          "first_seen_ms": 7800,
+          "last_seen_ms": 8100,
+          "frequencies_mhz": [
+            5180
+          ],
+          "observations": 2,
+          "assessment": "warning",
+          "reasons": [
+            "unexpected_akm",
+            "pmf_not_required",
+            "unapproved_bssid"
+          ]
+        }
+      ]
+    },
+    {
+      "ssid": "Synthetic Research WLAN",
+      "bssid": "02:00:00:00:10:04",
+      "approved": false,
+      "advertisements": [
+        {
+          "security": {
+            "protocols": [
+              "unknown"
+            ],
+            "akms": [],
+            "pmf": "unknown",
+            "complete": false
+          },
+          "first_seen_ms": 13000,
+          "last_seen_ms": 13000,
+          "frequencies_mhz": [
+            2412
+          ],
+          "observations": 1,
+          "assessment": "inconclusive",
+          "reasons": [
+            "incomplete_security_evidence",
+            "unapproved_bssid"
+          ]
+        }
+      ]
+    }
+  ],
+  "evaluation": {
+    "detected": 1,
+    "missed": 0,
+    "false_alarms": 0,
+    "clear": 2,
+    "unobserved": 1,
+    "benign_ap_observation_ms": 8500,
+    "false_alarms_per_benign_ap_hour": 0.0,
+    "episodes": [
+      {
+        "ssid": "Synthetic Research WLAN",
+        "bssid": "02:00:00:00:10:01",
+        "frequency_mhz": 5180,
+        "start_ms": 0,
+        "end_ms": 5000,
+        "label": "benign",
+        "observed_ms": 5000,
+        "outcome": "clear",
+        "latency_ms": null
+      },
+      {
+        "ssid": "Synthetic Research WLAN",
+        "bssid": "02:00:00:00:10:02",
+        "frequency_mhz": 5180,
+        "start_ms": 1500,
+        "end_ms": 5000,
+        "label": "benign",
+        "observed_ms": 3500,
+        "outcome": "clear",
+        "latency_ms": null
+      },
+      {
+        "ssid": "Synthetic Research WLAN",
+        "bssid": "02:00:00:00:10:03",
+        "frequency_mhz": 5180,
+        "start_ms": 7600,
+        "end_ms": 9500,
+        "label": "weakened",
+        "observed_ms": 1900,
+        "outcome": "detected",
+        "latency_ms": 200
+      },
+      {
+        "ssid": "Synthetic Research WLAN",
+        "bssid": "02:00:00:00:10:05",
+        "frequency_mhz": 5180,
+        "start_ms": 5100,
+        "end_ms": 6500,
+        "label": "weakened",
+        "observed_ms": 0,
+        "outcome": "unobserved",
+        "latency_ms": null
+      }
+    ]
+  }
+}
