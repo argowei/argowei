@@ -66,7 +66,7 @@ describe('DeviceRiskPanel', () => {
     const { fixture, el, load } = view;
     load().flush(snapshot);
     fixture.detectChanges();
-    const path = '/api/devices/7/risk/history?include_discovery=true';
+    const path = '/api/devices/7/risk/history';
     http.expectNone(path);
     const toggle = el.querySelector<HTMLButtonElement>('app-risk-history .toggle')!;
     toggle.click();
@@ -110,6 +110,36 @@ describe('DeviceRiskPanel', () => {
     fixture.detectChanges();
     expect(history.textContent).not.toContain('Discovery scan');
     expect(history.textContent).toContain('Latest #8');
+  });
+
+  it('keeps unfamiliar reasons readable alongside known entries of the same format', () => {
+    const { fixture, request, history } = withHistory();
+    request.flush({
+      limit: 50,
+      items: [
+        { ...saved, id: 102, reason: 'future_reason' },
+        saved,
+        { ...saved, id: 100, reason: 'constructor' },
+      ],
+    });
+    fixture.detectChanges();
+    expect(Array.from(history.querySelectorAll('.reason'), (el) => el.textContent)).toEqual([
+      'Other event',
+      'Scan completed',
+      'Other event',
+    ]);
+    history.querySelector<HTMLButtonElement>('.entry')!.click();
+    fixture.detectChanges();
+    expect(history.querySelector('.score strong')?.textContent).toBe('30');
+    expect(history.textContent).not.toContain('future_reason');
+  });
+
+  it.each([null, ' ', 5])('rejects a malformed assessment reason %j', (reason) => {
+    const { fixture, request, history } = withHistory();
+    request.flush({ limit: 50, items: [{ ...saved, reason }] });
+    fixture.detectChanges();
+    expect(history.textContent).toContain('cannot display');
+    expect(history.querySelector('.entry')).toBeNull();
   });
 
   it('keeps the original assessment visible when the current evidence expires', () => {
@@ -188,9 +218,7 @@ describe('DeviceRiskPanel', () => {
     fixture.detectChanges();
     expect(pending.cancelled).toBe(true);
     http.expectOne('/api/devices/9/risk').flush({ ...snapshot, device_id: 9 });
-    http
-      .expectOne('/api/devices/9/risk/history?include_discovery=true')
-      .flush({ limit: 50, items: [saved] });
+    http.expectOne('/api/devices/9/risk/history').flush({ limit: 50, items: [saved] });
     fixture.detectChanges();
     expect(history.textContent).toContain('different device');
     expect(history.querySelector('.entry')).toBeNull();

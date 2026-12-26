@@ -393,11 +393,9 @@ the evidence and rule weights used at that time. **Older** and **Newer**
 move through five entries at a time. **Refresh** reloads the current score
 and any open history, returning to the newest entries.
 
-With an active session, `GET /api/devices/{id}/risk/history?include_discovery=true`
-returns up to 50 saved assessments for one device, newest ID first.
-For compatibility with earlier dashboards, omitting `include_discovery`
-returns only trust changes and completed port scans. All reasons share
-the same 50-entry retention limit. The response contains
+With an active session, `GET /api/devices/{id}/risk/history` returns the
+latest 50 saved assessments across all event reasons for one device,
+newest ID first. The response contains
 `limit` and `items`. A known device with no snapshots has an empty list.
 An unknown device returns HTTP 404.
 
@@ -405,6 +403,9 @@ Each item has an `id`, a `reason`, a `schema_version` (currently 1) and a
 `review` with the same fields as the current assessment. Read its
 `evaluated_at`, signed contributions, gaps, weights and scan IDs together.
 Changing the weights or retiring a signal leaves earlier assessments intact.
+New event reasons can use the same schema. The dashboard labels unfamiliar
+reasons **Other event** and keeps their assessments readable. An unsupported
+schema version or a different device ID still prevents display of the list.
 Snapshots exclude addresses, labels, notes, service details and raw XML.
 Deleting a device also removes its snapshots.
 
