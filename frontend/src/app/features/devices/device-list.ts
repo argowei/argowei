@@ -2,6 +2,8 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   inject,
   signal,
@@ -262,9 +264,12 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
               @for (device of shown(); track device.id) {
                 <tr>
                   <th scope="row" class="name">
-                    <a [routerLink]="['/devices', device.id]" [queryParams]="profileQuery()">{{
-                      device.display_name
-                    }}</a>
+                    <a
+                      #profileLink
+                      [routerLink]="['/devices', device.id]"
+                      [queryParams]="profileQuery()"
+                      >{{ device.display_name }}</a
+                    >
                     <span class="sub">{{ subtitle(device) }}</span>
                   </th>
                   <td class="col-live">
@@ -382,7 +387,8 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
       overflow-wrap: anywhere;
       white-space: normal;
     }
-    .col-live {
+    .col-live,
+    .sub {
       font-size: 0.8rem;
       color: var(--muted);
       white-space: normal;
@@ -442,8 +448,6 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
       container: inventory / inline-size;
       overflow-x: auto;
       border: 1px solid var(--border);
-      border-radius: 0.8rem;
-      background: var(--bg-card);
     }
     table {
       width: 100%;
@@ -458,6 +462,10 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
     }
     tbody tr:last-child > * {
       border-bottom: 0;
+    }
+    tbody tr:has(a:focus-visible) {
+      background: var(--accent-surface);
+      box-shadow: inset 3px 0 var(--accent);
     }
     thead th {
       font-size: 0.8rem;
@@ -479,21 +487,19 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
     }
     th.name {
       font-weight: 400;
-      white-space: normal;
     }
     th.name a {
       color: var(--text);
       font-weight: 650;
       text-decoration: none;
+      scroll-margin-block: 5rem;
     }
     th.name a:hover {
       color: var(--accent);
     }
     .sub {
       display: block;
-      font-size: 0.8rem;
-      color: var(--muted);
-      white-space: normal;
+      margin-top: 0.25rem;
     }
     code {
       font-size: 0.85em;
@@ -557,7 +563,7 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
       tbody tr:last-child {
         border-bottom: 0;
       }
-      tbody tr > :is(th, td, .col-ip, .col-seen, .col-group, .col-type, .col-live) {
+      tbody tr > * {
         display: block;
         padding: 0;
         border: 0;
@@ -630,6 +636,8 @@ export class DeviceList {
   protected readonly error = signal<string | null>(null);
   protected readonly filter = signal<DeviceFilter>(NO_FILTER);
   protected readonly filtersOpen = signal(false);
+  private readonly injector = inject(Injector);
+  private readonly profileLinks = viewChildren<ElementRef<HTMLAnchorElement>>('profileLink');
   private readonly chips = viewChildren<ElementRef<HTMLButtonElement>>('chip');
   private readonly search = viewChild.required<ElementRef<HTMLInputElement>>('search');
   private readonly filterToggle = viewChild.required<ElementRef<HTMLButtonElement>>('filterToggle');
@@ -715,6 +723,7 @@ export class DeviceList {
       )
       .subscribe((result) => {
         if (result.ok) {
+          this.preserveProfileFocus();
           this.devices.set(result.devices);
           this.groups.set(result.groups);
           this.snapshotLoadedAt = new Date().toISOString();
@@ -790,10 +799,37 @@ export class DeviceList {
     this.setFacets({ ...this.filter(), [key]: 'all' });
   }
 
-  private focusFilters(): void {
+  // Moving a keyed row can detach its focused link. Use the original reading
+  // order if the device disappears, even when the new result is sorted differently.
+  private preserveProfileFocus(): void {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLAnchorElement)) return;
+    const links = this.profileLinks().map((ref) => ref.nativeElement);
+    const index = links.indexOf(active);
+    if (index < 0) return;
+
+    const bounds = active.getBoundingClientRect();
+    const preventScroll = bounds.bottom <= 0 || bounds.top >= window.innerHeight;
+    afterNextRender(
+      () => {
+        if (document.activeElement !== document.body) return;
+        const target =
+          links.slice(index).find((link) => link.isConnected) ??
+          links
+            .slice(0, index)
+            .reverse()
+            .find((link) => link.isConnected);
+        if (target) target.focus({ preventScroll });
+        else this.focusFilters({ preventScroll });
+      },
+      { injector: this.injector },
+    );
+  }
+
+  private focusFilters(options?: FocusOptions): void {
     const toggle = this.filterToggle().nativeElement;
     const target = toggle.getClientRects().length ? toggle : this.search().nativeElement;
-    target.focus();
+    target.focus(options);
   }
 
   protected clearFilters(): void {

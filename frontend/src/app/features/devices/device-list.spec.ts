@@ -56,7 +56,8 @@ describe('DeviceList', () => {
     const fixture = TestBed.createComponent(DeviceList);
     const http = TestBed.inject(HttpTestingController);
     fixture.detectChanges();
-    await sleep();
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(5);
+    else await sleep();
 
     for (const observation of http.match('/api/observations')) {
       observation.flush(snapshot);
@@ -104,6 +105,76 @@ describe('DeviceList', () => {
       '/devices/2',
     );
     expect(r.el.textContent).toContain('3 of 3');
+  });
+
+  describe('keyboard focus during inventory refresh', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      TestBed.overrideProvider(DEVICE_POLL_MS, { useValue: 1_000 });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const link = (r: Rendered, id: number) =>
+      r.el.querySelector<HTMLAnchorElement>(`tbody a[href="/devices/${id}"]`)!;
+
+    async function refresh(r: Rendered, devices: Device[], beforeRender?: () => void) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      r.http.expectOne('/api/groups').flush(groups);
+      r.http.expectOne('/api/devices').flush(devices);
+      beforeRender?.();
+      r.fixture.detectChanges();
+    }
+
+    it('follows the same device from last to first', async () => {
+      const r = await render();
+      link(r, phone.id).focus();
+      await refresh(r, [tv, printer, { ...phone, last_seen: '2026-01-01T13:00:00Z' }]);
+      expect(names(r.el)[0]).toBe('Phone');
+      expect(document.activeElement).toBe(link(r, phone.id));
+    });
+
+    it('uses the next surviving device in the original order even if it moved', async () => {
+      const r = await render();
+      link(r, tv.id).focus();
+      await refresh(r, [printer, { ...phone, last_seen: '2026-01-01T13:00:00Z' }]);
+      expect(names(r.el)).toEqual(['Phone', 'Office printer']);
+      expect(document.activeElement).toBe(link(r, phone.id));
+    });
+
+    it('falls back to the previous surviving link when the last rows disappear', async () => {
+      const r = await render();
+      link(r, phone.id).focus();
+      await refresh(r, [printer]);
+      expect(document.activeElement).toBe(link(r, printer.id));
+    });
+
+    it('returns to the filters when the last matching device leaves the results', async () => {
+      const r = await render();
+      choose(r, '#type', 'printer');
+      link(r, printer.id).focus();
+      await refresh(r, [tv, phone]);
+      expect(r.el.textContent).toContain('No device matches');
+      expect(document.activeElement).toBe(r.el.querySelector('#search'));
+    });
+
+    it('respects a move to another control before the new rows render', async () => {
+      const r = await render();
+      const search = r.el.querySelector<HTMLInputElement>('#search')!;
+      link(r, printer.id).focus();
+      await refresh(r, [tv, phone], () => search.focus());
+      expect(document.activeElement).toBe(search);
+    });
+
+    it('does not focus an unrelated replacement at the same position', async () => {
+      const r = await render([printer]);
+      link(r, printer.id).focus();
+      await refresh(r, [phone]);
+      expect(names(r.el)).toEqual(['Phone']);
+      expect(document.activeElement).toBe(r.el.querySelector('#search'));
+    });
   });
 
   it('keeps observed sessions visible and clears the partial notice on recovery', async () => {
