@@ -22,6 +22,7 @@ const FRESHNESS: Duration = Duration::hours(24);
 #[derive(sqlx::FromRow, Serialize)]
 struct ScanRef {
     id: i64,
+    started_at: Option<DateTime<Utc>>,
     finished_at: DateTime<Utc>,
     #[serde(skip)]
     target_ip: String,
@@ -66,7 +67,7 @@ pub(crate) async fn current(
     let trust_level = TrustLevel::parse(&trust)
         .ok_or_else(|| sqlx::Error::Decode("unknown device trust level".into()))?;
     let scans: Vec<ScanRef> = sqlx::query_as(
-        "SELECT id, finished_at, target_ip FROM scans \
+        "SELECT id, started_at, finished_at, target_ip FROM scans \
          WHERE device_id = $1 AND status = 'completed' ORDER BY id DESC LIMIT 2",
     )
     .bind(id)
@@ -106,7 +107,15 @@ async fn port_evidence(
     let [new, old] = scans else {
         return missing(Missing::InsufficientHistory);
     };
-    if new.finished_at > now || old.finished_at >= new.finished_at {
+    let (Some(baseline), Some(start)) = (old.started_at, new.started_at) else {
+        return missing(Missing::InvalidTime);
+    };
+    if baseline > old.finished_at
+        || old.finished_at > start
+        || start > new.finished_at
+        || old.finished_at >= new.finished_at
+        || new.finished_at > now
+    {
         return missing(Missing::InvalidTime);
     }
     if new.finished_at <= now - FRESHNESS {
@@ -124,8 +133,9 @@ async fn port_evidence(
     }
 
     // The address must still be the device's unique latest IPv4 address.
-    // Reject ties and observations of another holder since the baseline,
-    // including an address that moved away and was subsequently reclaimed.
+    // A competing holder after our first sighting requires evidence that
+    // we regained the address *before* the baseline started. Today's latest
+    // mapping alone cannot establish that, even if the device has returned.
     let seen: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT a.last_seen FROM device_addresses a \
          WHERE a.device_id = $1 AND a.ip_address = $2 AND a.protocol = 'ipv4' \
@@ -135,11 +145,15 @@ async fn port_evidence(
                  AND b.id <> a.id AND b.last_seen >= a.last_seen) \
            AND NOT EXISTS (SELECT 1 FROM device_addresses b \
                WHERE b.ip_address = a.ip_address AND b.device_id <> a.device_id \
-                 AND b.last_seen >= LEAST(a.last_seen, $3))",
+                 AND b.last_seen >= a.first_seen \
+                 AND NOT EXISTS (SELECT 1 FROM device_sightings s \
+                     JOIN discovery_scans d ON d.id = s.scan_id \
+                     WHERE s.device_id = a.device_id AND s.ip_address = a.ip_address \
+                       AND d.scanned_at > b.last_seen AND d.scanned_at <= $3))",
     )
     .bind(device)
     .bind(&new.target_ip)
-    .bind(old.finished_at)
+    .bind(baseline)
     .bind(now)
     .bind(now - FRESHNESS)
     .fetch_optional(&mut **tx)

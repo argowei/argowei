@@ -21,8 +21,8 @@ async fn review(h: &Harness, cookie: &str, id: i32) -> Value {
 
 async fn completed(h: &Harness, device: i32, ago: i64, target: &str, ports: &[(i32, &str)]) -> i64 {
     let id = sqlx::query_scalar(
-        "INSERT INTO scans (device_id, profile, target_ip, requested_by, status, finished_at) \
-         VALUES ($1, 'quick', $2, 'fixture', 'completed', $3) RETURNING id",
+        "INSERT INTO scans (device_id, profile, target_ip, requested_by, status, started_at, finished_at) \
+         VALUES ($1, 'quick', $2, 'fixture', 'completed', $3::timestamptz - interval '1 minute', $3) RETURNING id",
     )
     .bind(device)
     .bind(target)
@@ -180,6 +180,43 @@ async fn comparison_needs_current_ownership_and_ordered_completion_times(pool: P
             "invalid_time"
         );
     }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn reclaiming_an_address_after_the_baseline_cannot_rewrite_its_owner(pool: PgPool) {
+    let (h, cookie) = admin(pool).await;
+    let now = Utc::now();
+    scan(&h, &[host(10, LOCAL)], now - minutes(60)).await;
+    let id = device_json(&h, &cookie, LOCAL).await["id"]
+        .as_i64()
+        .unwrap() as i32;
+    scan(&h, &[host(10, "02:00:00:00:00:02")], now - minutes(50)).await;
+    completed(&h, id, 45, IP, &[(22, "closed")]).await;
+    scan(&h, &[host(10, LOCAL)], now - minutes(40)).await;
+    completed(&h, id, 35, IP, &[(22, "open")]).await;
+    let uncertain = review(&h, &cookie, id).await;
+    assert_eq!(uncertain["score"], 20);
+    assert_eq!(uncertain["unavailable_reason"], "unverified_address");
+
+    // Both measurements now follow the device's return to this address.
+    completed(&h, id, 25, IP, &[(22, "closed")]).await;
+    scan(&h, &[host(10, LOCAL)], now - minutes(20)).await;
+    completed(&h, id, 10, IP, &[(22, "open")]).await;
+    assert_eq!(review(&h, &cookie, id).await["score"], 40);
+
+    // The address summary survives retention. A later sighting alone
+    // cannot place the returning device at the start of the baseline.
+    sqlx::query(
+        "DELETE FROM device_sightings s USING discovery_scans d \
+         WHERE d.id = s.scan_id AND d.scanned_at < $1",
+    )
+    .bind(now - minutes(25))
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    let pruned = review(&h, &cookie, id).await;
+    assert_eq!(pruned["score"], 20);
+    assert_eq!(pruned["unavailable_reason"], "unverified_address");
 }
 
 #[sqlx::test(migrations = "../../migrations")]

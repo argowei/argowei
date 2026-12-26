@@ -315,7 +315,7 @@ With an active session, `GET /api/devices/{id}/risk` computes a review score
 from one read-only database snapshot. It starts no scans, stores no scores
 and changes no access decisions. The response includes `evaluated_at`, the
 current trust level, signed contributions, measurement gaps and up to two
-completed scan IDs with finish times, newest first.
+completed scan IDs with start and finish times, newest first.
 
 | Signal | Points | Evidence |
 | --- | ---: | --- |
@@ -338,10 +338,12 @@ or ambiguous previous state contributes only to `ports.uncompared`.
 The newer result and the latest observation of its IPv4 address each
 expire after 24 hours. This is a review window. The earlier scan is a
 baseline and may be older, so the exact time of a change is unknown.
-The address must have been observed by the baseline and still be the
-device's unique latest IPv4 address. A competing holder since the baseline
-invalidates the comparison. These observations cannot prove continuous
-ownership between sightings.
+The address must have been observed by the start of the baseline and still
+be the device's unique latest IPv4 address. If another device held it after
+the first sighting, a retained sighting must place this device back at that
+address after the competing observation and by the start of the baseline.
+If retention removed that evidence, the comparison is unavailable. These
+observations cannot prove continuous ownership between sightings.
 
 Use `ports_expire_at` as an upper bound. Changes to trust, address history
 or completed scans can affect the next read sooner. Inspect `gaps` and
