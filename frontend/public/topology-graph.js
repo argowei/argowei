@@ -160,7 +160,8 @@ function createGraph(nodes, byId, signal) {
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
     const compactMode = rect.width < 570;
-    if (compactMode !== compact) {
+    // A hidden graph has no camera viewport. Fit its current nodes on return.
+    if (compactMode !== compact || !previousWidth || !previousHeight) {
       layout(compactMode);
       fit();
       return;
@@ -326,7 +327,7 @@ function createGraph(nodes, byId, signal) {
   };
 }
 
-export function mount(root, signal, evidenceLabel, subscribe) {
+export function mount(root, signal, evidenceLabel, subscribe, selectDevice) {
   const byId = id => root.querySelector("#" + id);
   const scope = byId("scope");
   const search = byId("find-device");
@@ -377,7 +378,7 @@ export function mount(root, signal, evidenceLabel, subscribe) {
       )),
       field("Last discovery observation", when(evidence.lastSeen)),
     );
-    byId("inventory-link").href = new URL("devices/" + encodeURIComponent(device.id), document.baseURI).href;
+    selectDevice(device.id);
     const fields = byId("device-live");
     fields.hidden = state !== "live";
     if (state === "live") fields.replaceChildren(
@@ -412,6 +413,7 @@ export function mount(root, signal, evidenceLabel, subscribe) {
     const selectedInterface = interfaces.find(item => item.name === scope.value) ?? interfaces[0];
     byId("topology-filters").hidden = !selectedInterface;
     if (!selectedInterface) {
+      selectDevice(null);
       byId("layout").hidden = true;
       report(state === "unconfigured" ? "Configure a discovery interface to build a topology."
         : state === "offline" ? "The observation feed is unavailable. Reconnecting…"
@@ -437,6 +439,7 @@ export function mount(root, signal, evidenceLabel, subscribe) {
     byId("next-page").disabled = (page + 1) * pageSize >= matching.length;
     byId("layout").hidden = !visible.length;
     if (!visible.length) {
+      selectDevice(null);
       report(!inventoryReady ? "Waiting for the inventory…"
         : query ? "No devices match this search."
           : "Discovery has not recorded devices on this interface yet.");
