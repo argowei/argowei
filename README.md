@@ -1,35 +1,31 @@
-# Argowei
-
 <p align="center">
-  <img src="docs/assets/argowei-owl.png" alt="Argowei owl" width="150">
+  <img src="docs/assets/argowei-owl.png" alt="Argowei owl" width="100">
+</p>
+<h1 align="center">Argowei</h1>
+<p align="center">Self-hosted network inventory, service history and presence measurement.</p>
+<p align="center">
+  <a href="https://argowei.github.io/">Interactive demo</a> ·
+  <a href="docs/DEPLOYMENT.md">Deployment</a> ·
+  <a href="#research-and-reproducibility">Reproduce an experiment</a>
 </p>
 
-<p align="center"><strong>Know what is on your network. Understand what changed.</strong></p>
+Argowei records devices on configured LAN interfaces and helps operators
+investigate changes. The [browser demo](https://argowei.github.io/) uses
+[synthetic data](https://github.com/argowei/argowei.github.io/tree/main/demo).
+Select the most recent bar to see a port change, open the build server and
+compare its two recorded scans.
 
-Argowei is a self-hosted network inventory for homelabs and private infrastructure. It discovers devices on a local network, keeps their history, and helps you review unfamiliar devices from a web dashboard. The project is in active early development.
+[![Network overview with synthetic events, trust levels and discovery outcomes](docs/assets/dashboard-synthetic.png)](https://argowei.github.io/)
 
-| Available today | Planned direction |
-| --- | --- |
-| ARP discovery, device inventory, naming, labels, groups, and trust levels | Vulnerability analysis (CVE matching, hardening checks) |
-| Nmap port scans with fixed profiles, scan diffing, and scheduled scans | DNS and network intelligence |
-| Presence history, new-device alerts, an event timeline, and audit log | Policy enforcement through controlled infrastructure |
+## What you can investigate
 
-Argowei only observes the networks and interfaces you configure. ARP replies and hostnames are not proof of device identity, and a normal LAN host cannot see all traffic between other devices.
+- **Which devices need review?** Filter by presence, type, group or trust. Inspect the naming and classification evidence before setting an override.
+- **What changed?** Explore events over 24 hours or seven days, compare recorded scans, review alerts and export a [Markdown summary](docs/TECHNICAL-REFERENCE.md#overview-and-reports).
+- **What can this server see?** Compare recorded presence with current neighbor-cache and TCP evidence in the topology. A LAN host has a limited view of peer traffic. Hostnames and ARP responses alone cannot establish identity.
 
-The application has four Rust crates: `argowei-core` holds device and name
-models, `argowei-collector` sends ARP requests, resolves names and runs nmap
-port scans, `argowei-api` persists scans and events and serves the authenticated
-HTTP API, and `argowei-cli` exposes interface discovery and manual scans.
-PostgreSQL stores the inventory, scan and event history; the Angular dashboard
-presents them. Measurement and persistence stay apart: the collector touches the
-network and the API touches the database, never both. The
-[architecture](docs/ARCHITECTURE.md) explains why.
-
-## Preview
-
-![Argowei device inventory showing five synthetic lab devices](docs/assets/dashboard-synthetic.png)
-
-Screenshot of the running dashboard with [synthetic demo data](docs/demo-data.sql).
+Rust handles collection, the authenticated API and the CLI. PostgreSQL stores
+the observations and their history. The Angular dashboard reads from the API.
+See the [architecture](docs/ARCHITECTURE.md) for the boundaries between them.
 
 ## Get started
 
@@ -57,6 +53,8 @@ policy with independent reference labels in other environments.
 - [Trace replay](docs/PRESENCE-REPLAY.md) measures duration-weighted errors, delay, and censored departures on irregular observations.
 - [Lab protocol](docs/PRESENCE-LAB.md) describes independent labels, provenance, and database-backed export.
 - [Controlled Docker bridge experiment](docs/PRESENCE-BRIDGE-LAB.md) records real ARP observations against independent virtual link states.
+- [Field study plan](docs/PRESENCE-FIELD-STUDY.md) defines how to evaluate physical devices and account for missing labels.
+- [Passive Wi-Fi observations](docs/WIFI-OBSERVATIONS.md) compare advertised security with an explicit policy using a synthetic replay or the existing Linux cache.
 
 ## Contributing
 

@@ -40,6 +40,30 @@ cargo run -p argowei-cli -- about
 cargo run -p argowei-cli -- interfaces
 ```
 
+## Overview and reports
+
+After authentication, `/overview` displays the current inventory, latest discovery
+outcome per interface and a rolling event window. The activity panel requests
+one page of up to 200 [events](EVENTS.md) and groups the returned rows by
+occurrence time. The API pages in transaction order, so a partial page can
+omit events from any interval. Both the chart and the Markdown report flag
+partial results. Use the timeline to page through older records.
+
+The 24-hour view has twelve two-hour intervals. The seven-day view uses seven
+24-hour intervals, even across daylight saving changes. The browser clock sets
+the inclusive query endpoints. Each internal boundary belongs to the interval
+starting there. The chart displays local times and the report uses UTC.
+A zero count says nothing about whether discovery ran successfully.
+
+The overview refreshes once a minute while visible. Select an interval to
+pause the window and inspect its events. **Clear & resume** fetches a fresh
+snapshot. The navigation alert count refreshes independently. **Export report**
+saves inventory counts and activity for the entire displayed period, even
+when a single bar is selected. It requires both datasets and includes no
+device names, addresses, notes or event payloads. The separate inventory JSON
+export includes identifiers. Only the status and trust filters appear in the
+inventory URL.
+
 ## ARP discovery
 
 ```bash
