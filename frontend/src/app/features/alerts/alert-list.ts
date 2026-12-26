@@ -456,20 +456,7 @@ export class AlertList {
         next: (page) => {
           if (older) {
             this.alerts.update((rows) => [...rows, ...page.items]);
-            // Do not move focus if the reader left the button during the request.
-            if (button?.matches(':focus')) {
-              afterNextRender(
-                () => {
-                  // On the last page the button disappears, leaving focus on the body.
-                  const { activeElement, body } = button.ownerDocument;
-                  if (activeElement !== button && (button.isConnected || activeElement !== body))
-                    return;
-                  const target = this.heading(page.items[0]) ?? this.more() ?? this.latest();
-                  target?.nativeElement.focus();
-                },
-                { injector: this.injector },
-              );
-            }
+            if (button) this.followFocus(button, () => page.items[0]);
           } else {
             this.alerts.set(page.items);
             this.checkedAt.set(new Date().toISOString());
@@ -564,11 +551,24 @@ export class AlertList {
     });
   }
 
-  // Multiple writes can finish before the next render. DOM positions can
-  // lag behind the current array, but each surviving heading keeps its ID.
-  private heading(item: Alert | undefined): ElementRef<HTMLHeadingElement> | undefined {
-    if (!item) return undefined;
-    return this.headings().find((ref) => ref.nativeElement.id === 'alert-' + item.id);
+  // Reads and writes may settle together before Angular updates the DOM.
+  // Choose a surviving heading only after rendering and only if the reader
+  // has not moved to another control in the meantime.
+  private followFocus(source: HTMLElement, destination: () => Alert | undefined): void {
+    if (!source.matches(':focus-within')) return;
+    const view = this.view();
+    afterNextRender(
+      () => {
+        const { activeElement, body } = source.ownerDocument;
+        const lostFocus = !source.isConnected && activeElement === body;
+        if (view !== this.view() || (!lostFocus && !source.contains(activeElement))) return;
+        const item = destination();
+        const heading =
+          item && this.headings().find((ref) => ref.nativeElement.id === 'alert-' + item.id);
+        (heading ?? this.more() ?? this.latest())?.nativeElement.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   private applyResult(updated: Alert, row: HTMLLIElement): void {
@@ -576,16 +576,11 @@ export class AlertList {
     const index = rows.findIndex((item) => item.id === updated.id);
     if (this.view() === 'active' && index >= 0) {
       if (updated.status === 'resolved') {
-        // Move before removing the focused row. Remaining nodes retain
-        // their identity because the template tracks each alert by ID.
-        if (row.matches(':focus-within')) {
-          const target =
-            this.heading(rows[index + 1]) ??
-            this.heading(rows[index - 1]) ??
-            this.more() ??
-            this.latest();
-          target?.nativeElement.focus();
-        }
+        this.followFocus(row, () => {
+          // The cursor orders alerts by descending ID.
+          const remaining = this.alerts();
+          return remaining.find((item) => item.id < updated.id) ?? remaining.at(-1);
+        });
         this.alerts.set(rows.filter((item) => item.id !== updated.id));
       } else {
         this.alerts.set(rows.map((item) => (item.id === updated.id ? updated : item)));

@@ -569,6 +569,19 @@ describe('AlertList', () => {
       expect(r.el.textContent).not.toContain('No active alerts');
     });
 
+    it.each([true, false])(
+      'waits for the older page to render before moving focus (has rows: %s)',
+      (hasRows) => {
+        const r = render(page([alert({ id: 9 })], 9));
+        more(r).click();
+        const older = list('active', 9);
+        start(r, 0);
+        older.flush(page(hasRows ? [alert({ id: 4 })] : []));
+        finish(r, 9);
+        expect(document.activeElement).toBe(hasRows ? cards(r)[0].querySelector('h2') : latest(r));
+      },
+    );
+
     it('leaves focus with the reader after a delayed resolution', () => {
       const r = render(page([alert({ id: 9 })], 9));
       more(r).click();
