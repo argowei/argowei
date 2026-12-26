@@ -148,11 +148,23 @@ pub(super) struct AggregateReport {
 pub(super) struct Metrics {
     pub duration_ms: u64,
     pub confusion: Confusion,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_rates: Option<TimeRates>,
     pub false_offline_episodes: u64,
     pub false_online_episodes: u64,
     pub completed_scans: u64,
     pub failed_scans: u64,
     pub skipped_scans: u64,
+}
+
+#[derive(Serialize)]
+pub(super) struct TimeRates {
+    pub truth_online_ms: u64,
+    pub false_offline: Option<f64>,
+    pub unknown_when_online: Option<f64>,
+    pub truth_offline_ms: u64,
+    pub false_online: Option<f64>,
+    pub unknown_when_offline: Option<f64>,
 }
 
 #[derive(Default, Serialize)]

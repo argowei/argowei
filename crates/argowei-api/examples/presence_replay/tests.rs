@@ -355,6 +355,66 @@ fn aggregates_sum_durations_and_keep_deterministic_order() {
 }
 
 #[test]
+fn time_rates_separate_unknown_predictions_from_missing_reference_time() {
+    let mut value = input();
+    let trace = &mut value["traces"][0];
+    trace["observations"] = json!([{"at_ms": 4000, "outcome": "reply"}]);
+    trace["ground_truth"] = json!([
+        {"at_ms": 2000, "state": "offline"},
+        {"at_ms": 10000, "state": "online"}
+    ]);
+    let report = run(&value).with_time_rates();
+    for method in &report.aggregate {
+        assert_eq!(method.metrics.confusion.unlabeled_ms, 2000);
+        assert_eq!(
+            serde_json::to_value(&method.metrics.time_rates).unwrap(),
+            json!({
+                "truth_online_ms": 20000, "false_offline": 0.0, "unknown_when_online": 0.0,
+                "truth_offline_ms": 8000, "false_online": 0.75, "unknown_when_offline": 0.25
+            })
+        );
+    }
+
+    value["traces"][0]["ground_truth"] = json!([{"at_ms": 0, "state": "unknown"}]);
+    let report = run(&value).with_time_rates();
+    assert_eq!(
+        serde_json::to_value(&report.aggregate[0].metrics.time_rates).unwrap(),
+        json!({
+            "truth_online_ms": 0, "false_offline": null, "unknown_when_online": null,
+            "truth_offline_ms": 0, "false_online": null, "unknown_when_offline": null
+        })
+    );
+}
+
+#[test]
+fn time_rates_pool_unequal_windows_per_device_and_across_devices() {
+    let mut value = input();
+    value["schema_version"] = json!(4);
+    let window = |id, device, duration| {
+        json!({
+            "window_id": id, "device_id": device, "interface": "test0", "duration_ms": duration,
+            "ground_truth": [{"at_ms": 0, "state": "online"}],
+            "observations": [{"at_ms": 0, "outcome": "reply"}]
+        })
+    };
+    let mut short = window("short", "a", 100);
+    short["observations"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"at_ms": 10, "outcome": "miss"}));
+    value["traces"] = json!([short, window("long", "a", 900), window("other", "b", 1000)]);
+    let report = run(&value).with_time_rates();
+    let devices = report.devices.unwrap();
+    let rate = |metrics: &Metrics| metrics.time_rates.as_ref().unwrap().false_offline;
+    // One miss leaves 90 ms falsely offline. Each scope has a different denominator.
+    assert_eq!(rate(&report.traces[0].methods[3].metrics), Some(0.9));
+    assert_eq!(rate(&devices[0].methods[3].metrics), Some(0.09));
+    assert_eq!(rate(&devices[1].methods[3].metrics), Some(0.0));
+    assert_eq!(rate(&report.aggregate[3].metrics), Some(0.045));
+    assert_eq!(rate(&report.aggregate[0].metrics), Some(0.0));
+}
+
+#[test]
 fn repeated_windows_are_grouped_without_inflating_device_count() {
     let mut value = bounded_input();
     value["schema_version"] = json!(4);

@@ -66,6 +66,27 @@ pub fn replay_json(input: &[u8]) -> Result<Report, String> {
     })
 }
 
+impl Report {
+    /// Divide only after pooling each method's device-milliseconds at each scope.
+    pub fn with_time_rates(mut self) -> Self {
+        for trace in &mut self.traces {
+            for method in &mut trace.methods {
+                method.metrics.include_time_rates();
+            }
+        }
+        let per_device = self
+            .devices
+            .iter_mut()
+            .flatten()
+            .flat_map(|device| &mut device.methods);
+        for method in self.aggregate.iter_mut().chain(per_device) {
+            method.metrics.include_time_rates();
+        }
+        self.methodology.push_str(" Time rates divide pooled error or unknown prediction duration by all time with the corresponding known reference state. A missing reference duration gives null.");
+        self
+    }
+}
+
 fn aggregate_methods<'a>(
     traces: impl ExactSizeIterator<Item = &'a TraceReport> + Clone,
 ) -> Vec<AggregateReport> {
@@ -410,6 +431,24 @@ fn summarize<'a>(departures: impl IntoIterator<Item = &'a Departure>) -> Detecti
 }
 
 impl Metrics {
+    fn include_time_rates(&mut self) {
+        fn share(ms: u64, total: u64) -> Option<f64> {
+            (total > 0).then(|| ms as f64 / total as f64)
+        }
+        let online = &self.confusion.truth_online;
+        let offline = &self.confusion.truth_offline;
+        let truth_online_ms = online.total_ms();
+        let truth_offline_ms = offline.total_ms();
+        self.time_rates = Some(TimeRates {
+            truth_online_ms,
+            false_offline: share(online.offline_ms, truth_online_ms),
+            unknown_when_online: share(online.unknown_ms, truth_online_ms),
+            truth_offline_ms,
+            false_online: share(offline.online_ms, truth_offline_ms),
+            unknown_when_offline: share(offline.unknown_ms, truth_offline_ms),
+        });
+    }
+
     fn interval(
         &mut self,
         truth: State,
@@ -469,6 +508,10 @@ impl Metrics {
 }
 
 impl PredictionDurations {
+    fn total_ms(&self) -> u64 {
+        self.online_ms + self.offline_ms + self.unknown_ms
+    }
+
     fn add(&mut self, other: &Self) {
         self.online_ms += other.online_ms;
         self.offline_ms += other.offline_ms;

@@ -26,6 +26,15 @@ diagnostic on stderr and exit status 1. No database, sockets, privileges, or
 wall clock are involved. `input_sha256` identifies the exact input bytes,
 including whitespace; it establishes reproducibility, not authenticity.
 
+For [time-weighted rates](#time-weighted-rates), pass `--rates` before the path
+or `-`. This selects `artifact_version: 2`. The default stays at version 1.
+Both modes accept the same inputs and preserve the same `input_sha256`.
+
+```sh
+cargo run --locked -q -p argowei-api --example presence_replay -- \
+  --rates docs/evidence/presence-replay.synthetic.json
+```
+
 ## Input contract (versions 1–4)
 
 ```json
@@ -182,6 +191,29 @@ at or after `latest_ms`. An already offline prediction counts at `latest_ms`.
 Uncertain reference time remains unlabeled in confusion metrics. The aggregate
 `bounded_detection` counts outcomes for these windows separately. The exact
 departure quantiles continue to use only exact departures.
+
+### Time-weighted rates
+
+`--rates` adds `metrics.time_rates` to each method for each trace, each
+device in schema 4 and the whole dataset. Rates are fractions from 0 to 1.
+For each scope, replay sums the milliseconds in the confusion cells before
+dividing. The original integer counts remain available for exact calculations.
+
+| Reference duration | Error share | Unknown prediction share |
+| --- | --- | --- |
+| `truth_online_ms` | `false_offline` | `unknown_when_online` |
+| `truth_offline_ms` | `false_online` | `unknown_when_offline` |
+
+Each denominator includes all three prediction states for that reference
+state. Time without a reference label stays in `confusion.unlabeled_ms` and
+contributes to neither denominator. A zero denominator gives JSON `null`
+for both shares in that row. Read the two shares together. A device with no
+replies can have zero error time and an unknown prediction for its entire run.
+
+In the synthetic example, `production_and` predicts offline for 420,000 of
+3,120,000 labeled online device-ms (13.46%). Its prediction is unknown for
+another 480,000 device-ms (15.38%). The first trace has no labeled offline
+time, so its `false_online` rate is `null`.
 
 ## Collect a first lab dataset
 
