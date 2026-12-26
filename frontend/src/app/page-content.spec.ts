@@ -116,7 +116,13 @@ describe('dashboard navigation', () => {
   });
 });
 
-@Component({ imports: [PageContent], template: '<main appPageContent></main>' })
+@Component({
+  imports: [PageContent],
+  template: `
+    <button type="button" (click)="content.focus()">Skip to main content</button>
+    <main appPageContent #content="appPageContent"></main>
+  `,
+})
 class HistoryView {}
 
 describe('asynchronous history restoration', () => {
@@ -147,6 +153,15 @@ describe('asynchronous history restoration', () => {
     done();
     await fixture.whenStable();
     expect(window.scrollTo).toHaveBeenCalledWith({ left: 0, top: 1528, behavior: 'instant' });
+  });
+
+  it('honors a skip action while a history destination is still loading at the top', async () => {
+    const { done, fixture } = await loading();
+    fixture.nativeElement.querySelector('button').click();
+    done();
+    await fixture.whenStable();
+    expect(window.scrollTo).toHaveBeenCalledTimes(1);
+    expect(window.scrollTo).toHaveBeenCalledWith({ left: 0, top: 0, behavior: 'instant' });
   });
 
   it('does not pull the user back after manual scrolling', async () => {

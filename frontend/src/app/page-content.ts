@@ -20,6 +20,8 @@ export class PageContent {
   private readonly router = inject(Router);
   private readonly viewport = inject(ViewportScroller);
   private readonly main = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private focusedNavigation?: number;
+
   protected readonly label = computed(() => {
     if (!this.router.lastSuccessfulNavigation()) return null;
     return this.router.routerState.snapshot.root.firstChild?.title ?? null;
@@ -56,6 +58,7 @@ export class PageContent {
             filter(
               () =>
                 this.router.lastSuccessfulNavigation()?.id === event.routerEvent.id &&
+                this.focusedNavigation !== event.routerEvent.id &&
                 this.viewport.getScrollPosition()[1] === y,
             ),
             map(() => position),
@@ -67,6 +70,8 @@ export class PageContent {
   }
 
   focus(): void {
+    // Skip to content also takes precedence when the view is already at y = 0.
+    this.focusedNavigation = this.router.lastSuccessfulNavigation()?.id;
     this.main.focus({ preventScroll: true });
     this.viewport.scrollToPosition([0, 0], { behavior: 'instant' });
   }
