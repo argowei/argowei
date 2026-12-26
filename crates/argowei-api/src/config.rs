@@ -45,6 +45,8 @@ pub struct Settings {
     /// How long after an interface's first scan new devices are still learned
     /// silently instead of raising an alert. 0 = only the first scan.
     pub baseline_window_secs: u64,
+    /// Opt in to summaries. The URL itself is a service credential.
+    pub webhook_enabled: bool,
 
     /// The nmap binary for port scans (a name on `PATH` or a full path).
     pub nmap_path: String,
@@ -100,6 +102,7 @@ impl Settings {
                 as u32,
             offline_after_secs: bounded("ARGOWEI_OFFLINE_AFTER_SECS", 900, 0, 604_800),
             baseline_window_secs: bounded("ARGOWEI_BASELINE_WINDOW_SECS", 0, 0, 2_592_000),
+            webhook_enabled: matches!(env_or("ARGOWEI_WEBHOOK_ENABLED", "").as_str(), "1" | "true"),
 
             nmap_path: Some(env_or("ARGOWEI_NMAP_PATH", "nmap"))
                 .map(|path| path.trim().to_owned())

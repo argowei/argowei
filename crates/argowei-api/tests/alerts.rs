@@ -355,12 +355,34 @@ async fn the_status_counts_open_and_acknowledged_alerts(pool: PgPool) {
 // --- life cycle -----------------------------------------------------------
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn webhook_status_exposes_only_delivery_health(pool: PgPool) {
+    let (h, cookie) = admin(pool).await;
+    let reply = send(
+        &h.app,
+        Method::GET,
+        "/api/alerts/webhook",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(
+        reply.body,
+        json!({
+            "mode": "disabled", "delivered": 0, "failed": 0, "dropped": 0,
+            "last_failure": null, "last_success_at": null, "last_failure_at": null
+        })
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn alerts_require_a_session(pool: PgPool) {
     let (h, _) = with_one_new_device(pool).await;
 
     for (method, uri) in [
         (Method::GET, "/api/alerts"),
         (Method::GET, "/api/alerts/status"),
+        (Method::GET, "/api/alerts/webhook"),
         (Method::POST, "/api/alerts/1/acknowledge"),
         (Method::POST, "/api/alerts/1/resolve"),
     ] {

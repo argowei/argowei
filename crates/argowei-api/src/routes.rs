@@ -24,6 +24,7 @@ pub fn router(state: AppState) -> Router {
         .merge(observations::router())
         .merge(groups::router())
         .merge(alerts::router())
+        .merge(crate::webhook::router())
         .merge(events::router())
         .merge(scans::router())
         .merge(audit::router())

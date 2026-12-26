@@ -158,6 +158,7 @@ pub fn spawn(
     status: DiscoveryStatus,
     config: DiscoveryConfig,
     names: Option<NamePipeline>,
+    notifications: crate::webhook::Notifications,
 ) -> Vec<JoinHandle<()>> {
     if config.interfaces.is_empty() {
         tracing::info!("scheduled discovery disabled (ARGOWEI_DISCOVERY_INTERFACES is empty)");
@@ -172,6 +173,7 @@ pub fn spawn(
             let (db, scanner, locks) = (db.clone(), Arc::clone(&scanner), locks.clone());
             let status = status.clone();
             let names = names.clone();
+            let notifications = notifications.clone();
 
             tokio::spawn(async move {
                 tracing::info!(%interface, ?period, "scheduled discovery started");
@@ -186,6 +188,7 @@ pub fn spawn(
                     status.record(&interface, &outcome, Utc::now());
                     match outcome {
                         Ok(ScanOutcome::Completed(summary)) => {
+                            notifications.new_devices(summary.new_alerts);
                             tracing::info!(%interface, ?summary, "discovery scan complete");
                             // After the scan is stored, in a step of its own: nothing
                             // a name lookup does can fail or delay the scan result.
