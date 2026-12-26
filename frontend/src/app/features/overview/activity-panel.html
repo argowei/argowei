@@ -51,6 +51,8 @@
             <button
               type="button"
               class="interval"
+              [attr.data-count]="bucket.events.length"
+              [style.--height]="(100 * bucket.events.length) / d.ceiling + '%'"
               [attr.aria-label]="
                 (bucket.start | date: 'MMM d, HH:mm Z') +
                 ' to ' +
@@ -71,7 +73,7 @@
               (blur)="hover.set(null)"
               (click)="inspect(i)"
             >
-              <span class="stack" [style.height.%]="(100 * bucket.events.length) / d.ceiling">
+              <span class="stack">
                 @if (bucket.critical) {
                   <i class="critical" [style.flex]="bucket.critical"></i>
                 }

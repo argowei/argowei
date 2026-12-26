@@ -106,6 +106,7 @@ i {
   display: flex;
   flex-direction: column;
   width: min(63%, 2.6rem);
+  height: var(--height);
   border-radius: 5px 5px 0 0;
   overflow: hidden;
 }
@@ -204,4 +205,38 @@ time {
 }
 .ticks span:last-child {
   justify-content: end;
+}
+
+/* Keep all twelve targets usable in a narrow panel. Label each bar
+   directly when there isn't space for a separate y-axis. */
+@container overview (max-width: 355px) {
+  .graph {
+    margin-inline: -0.6rem;
+  }
+}
+@container overview (max-width: 336px) {
+  .graph {
+    grid-template-columns: minmax(0, 1fr);
+    margin-inline: -0.95rem;
+    margin-top: 2rem;
+  }
+  .axis {
+    display: none;
+  }
+  .ticks {
+    grid-column: 1;
+    margin-inline: 0.55rem;
+  }
+  .interval::before {
+    content: attr(data-count);
+    position: absolute;
+    bottom: var(--height);
+    margin-bottom: 0.2rem;
+    font-size: 0.68rem;
+    font-weight: 500;
+    color: var(--text);
+  }
+  .stack {
+    width: 58%;
+  }
 }

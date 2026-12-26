@@ -443,8 +443,9 @@ html:has(.navigation-drawer[open]) {
     color 0.15s;
 }
 .workspace.signed-in .sidebar :is(.sidebar-heading, .sidebar-content, .account) {
+  flex-shrink: 0;
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 .sidebar :is(.nav-label, .brand span) {
   transition: opacity 160ms ease;
