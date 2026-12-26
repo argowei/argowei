@@ -22,6 +22,7 @@ use sqlx::{FromRow, PgPool, Row};
 use crate::audit::{self, mark_audited, AuditEntry, Outcome, RequestMeta};
 use crate::auth::AuthUser;
 use crate::error::{is_foreign_key_violation, ApiError};
+use crate::risk::history::{self, Reason};
 use crate::state::AppState;
 use crate::validate;
 
@@ -196,6 +197,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/devices", get(list_devices))
         .route("/api/devices/:id", get(get_device).patch(update_device))
         .route("/api/devices/:id/risk", get(crate::risk::current))
+        .route("/api/devices/:id/risk/history", get(history::list))
 }
 
 async fn list_devices(
@@ -473,6 +475,9 @@ async fn update_device(
                 .payload(json!({ "changes": Value::Object(changes) })),
         )
         .await?;
+        if trust != old_trust {
+            history::record(&mut tx, id, state.risk_weights(), Reason::TrustChanged).await?;
+        }
     }
     tx.commit().await?;
 

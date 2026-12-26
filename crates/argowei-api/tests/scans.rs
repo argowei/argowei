@@ -388,6 +388,7 @@ async fn a_cancelled_scan_kills_nmap_and_frees_the_device(pool: PgPool) {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].0, "scan.failed");
     assert_eq!(events[0].1["outcome"], "cancelled");
+    assert_eq!(count(&h.pool, "device_risk_history").await, 0);
 
     // The device is free again.
     assert_eq!(
@@ -414,6 +415,7 @@ async fn a_scan_that_runs_too_long_is_killed(pool: PgPool) {
     assert_eq!(done["error"], "the scan did not finish within 1 s");
     assert!(gone(pid).await, "nmap must be killed");
     assert_eq!(scan_events(&h).await[0].1["outcome"], "timed_out");
+    assert_eq!(count(&h.pool, "device_risk_history").await, 0);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -426,6 +428,7 @@ async fn nmap_failures_are_stored_with_their_reason(pool: PgPool) {
         .unwrap();
     let done = wait_for(&h, &cookie, id, "failed").await;
     assert_eq!(done["error"], "nmap failed: Failed to open device eth9");
+    assert_eq!(count(&h.pool, "device_risk_history").await, 0);
 }
 
 #[sqlx::test(migrations = "../../migrations")]

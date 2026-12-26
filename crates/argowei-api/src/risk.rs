@@ -1,5 +1,7 @@
-//! Current review priority from stored evidence only. A single database
-//! snapshot keeps the trust decision, address ownership and scan pair coherent.
+//! Device review priority from stored evidence. Current reads and event
+//! snapshots share the same evidence checks and scoring rules.
+
+pub(crate) mod history;
 
 use std::net::Ipv4Addr;
 
@@ -59,12 +61,29 @@ pub(crate) async fn current(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let (trust, mac, now): (String, String, DateTime<Utc>) =
-        sqlx::query_as("SELECT trust_level, mac_address, now() FROM devices WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(ApiError::NotFound("no such device"))?;
+    let review = evaluate(&mut tx, id, state.risk_weights())
+        .await?
+        .ok_or(ApiError::NotFound("no such device"))?;
+    tx.commit().await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(review)))
+}
+
+async fn evaluate(
+    tx: &mut Transaction<'_, Postgres>,
+    id: i32,
+    weights: Weights,
+) -> sqlx::Result<Option<Review>> {
+    // An event transaction may have waited for a device lock. Measure
+    // freshness at evaluation time, after that wait.
+    let Some((trust, mac, now)) = sqlx::query_as::<_, (String, String, DateTime<Utc>)>(
+        "SELECT trust_level, mac_address, statement_timestamp() FROM devices WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?
+    else {
+        return Ok(None);
+    };
     let trust_level = TrustLevel::parse(&trust)
         .ok_or_else(|| sqlx::Error::Decode("unknown device trust level".into()))?;
     let scans: Vec<ScanRef> = sqlx::query_as(
@@ -72,30 +91,28 @@ pub(crate) async fn current(
          WHERE device_id = $1 AND status = 'completed' ORDER BY id DESC LIMIT 2",
     )
     .bind(id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     let valid_mac = oui::is_unicast_mac(&mac);
     let (ports, unavailable_reason, ports_expire_at) =
-        port_evidence(&mut tx, id, valid_mac, &scans, now).await?;
-    tx.commit().await?;
+        port_evidence(tx, id, valid_mac, &scans, now).await?;
 
-    let review = Review {
+    Ok(Some(Review {
         device_id: id,
         evaluated_at: now,
         trust_level,
-        weights: state.risk_weights,
+        weights,
         assessment: risk::score(
             trust_level,
             valid_mac.then(|| oui::lookup(&mac)),
             ports,
-            state.risk_weights,
+            weights,
         ),
         scans,
         ports,
         unavailable_reason,
         ports_expire_at,
-    };
-    Ok(([(CACHE_CONTROL, "no-store")], Json(review)))
+    }))
 }
 
 async fn port_evidence(

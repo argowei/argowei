@@ -7,6 +7,7 @@
 
 use argowei_collector::nmap::{self, NmapPort, NmapRun};
 use argowei_core::events::{Event, PortEvent, ScanCompleted, ScanFailed, ServiceChanged};
+use argowei_core::risk::Weights;
 use argowei_core::scan_diff::{self, PortCoverage, PortObservation, ScanSide};
 use argowei_core::scan_profile::ScanProfile;
 use chrono::{DateTime, Utc};
@@ -14,6 +15,7 @@ use serde::Serialize;
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 
 use crate::events;
+use crate::risk::history::{self, Reason};
 
 /// How a scan that produced no result ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,15 +155,26 @@ pub async fn store_result(
     run: &NmapRun,
     raw_xml: &str,
 ) -> sqlx::Result<bool> {
+    store_result_with_weights(db, scan, run, raw_xml, Weights::default()).await
+}
+
+pub(super) async fn store_result_with_weights(
+    db: &PgPool,
+    scan: &Finished<'_>,
+    run: &NmapRun,
+    raw_xml: &str,
+    weights: Weights,
+) -> sqlx::Result<bool> {
     let mut tx = db.begin().await?;
     let updated = sqlx::query(
         "UPDATE scans SET status = 'completed', finished_at = now(), nmap_version = $2, \
              raw_xml = $3 \
-         WHERE id = $1 AND status = 'running'",
+         WHERE id = $1 AND device_id = $4 AND status = 'running'",
     )
     .bind(scan.scan_id)
     .bind(&run.version)
     .bind(raw_xml)
+    .bind(scan.device_id)
     .execute(&mut *tx)
     .await?;
     if updated.rows_affected() == 0 {
@@ -195,6 +208,7 @@ pub async fn store_result(
     open_ports.sort_unstable();
     open_ports.dedup();
 
+    history::record(&mut tx, scan.device_id, weights, Reason::ScanCompleted).await?;
     record_changes(&mut tx, scan, run).await?;
 
     events::record(

@@ -1,4 +1,4 @@
-//! Current review evidence from synthetic database rows. No scanner is run.
+//! Current and saved assessments from synthetic database rows. No scanner is run.
 
 mod common;
 
@@ -18,6 +18,13 @@ async fn review(h: &Harness, cookie: &str, id: i32) -> Value {
     let reply = send(&h.app, Method::GET, &path, Some(cookie), None).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert_eq!(reply.body["device_id"], id);
+    reply.body
+}
+
+async fn history(h: &Harness, cookie: &str, id: i32) -> Value {
+    let path = format!("/api/devices/{id}/risk/history");
+    let reply = send(&h.app, Method::GET, &path, Some(cookie), None).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     reply.body
 }
 
@@ -201,6 +208,105 @@ async fn the_same_observations_can_be_reviewed_with_a_different_policy(pool: PgP
         json!({"signal":"manually_trusted","points":-45})
     );
     assert_eq!(count(&h.pool, "scans").await, 2);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn history_keeps_only_saved_trust_changes_and_their_original_weights(pool: PgPool) {
+    let (mut h, cookie) = admin(pool).await;
+    let path = "/api/devices/999/risk/history";
+    for (session, status) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(cookie.as_str()), StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(
+            send(&h.app, Method::GET, path, session, None).await.status,
+            status
+        );
+    }
+    let id = insert_device(&h.pool, LOCAL).await;
+    review(&h, &cookie, id).await;
+    let notes = json!({"notes":"private notes", "trust_level":"unknown"});
+    assert_eq!(
+        patch_device(&h, &cookie, id, notes).await.status,
+        StatusCode::OK
+    );
+    let invalid = json!({"trust_level":"trusted", "group_id":99999});
+    assert_eq!(
+        patch_device(&h, &cookie, id, invalid).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        history(&h, &cookie, id).await,
+        json!({"limit":50,"items":[]})
+    );
+
+    let edit = json!({"trust_level":"trusted"});
+    for _ in 0..2 {
+        assert_eq!(
+            patch_device(&h, &cookie, id, edit.clone()).await.status,
+            StatusCode::OK
+        );
+    }
+    let first = history(&h, &cookie, id).await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    let saved = &first["items"][0];
+    assert_eq!(saved["reason"], "trust_changed");
+    assert_eq!(saved["schema_version"], 1);
+    assert_eq!(saved["review"]["trust_level"], "trusted");
+    assert_eq!(saved["review"]["weights"]["trusted_discount"], 20);
+    assert_eq!(
+        saved["review"]["contributions"],
+        json!([{"signal":"manually_trusted","points":-20}])
+    );
+    assert!(!first.to_string().contains("private notes"));
+    assert!(!first.to_string().contains(LOCAL));
+
+    let weights = Weights {
+        unknown_device: 37,
+        trusted_discount: 0,
+        ..Weights::default()
+    };
+    h.app = routes::router(
+        AppState::new(h.pool.clone(), AuthState::new(false, minutes(60)))
+            .with_risk_weights(weights),
+    );
+    assert_eq!(review(&h, &cookie, id).await["contributions"], json!([]));
+    assert_eq!(history(&h, &cookie, id).await, first);
+    patch_device(&h, &cookie, id, json!({"trust_level":"unknown"})).await;
+    let recent = history(&h, &cookie, id).await;
+    assert_eq!(recent["items"][0]["review"]["score"], 37);
+    assert_eq!(
+        recent["items"][0]["review"]["weights"]["trusted_discount"],
+        0
+    );
+    assert_eq!(recent["items"][1], *saved);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn each_device_keeps_its_own_latest_fifty_assessments(pool: PgPool) {
+    let (h, cookie) = admin(pool).await;
+    let id = insert_device(&h.pool, LOCAL).await;
+    let other = insert_device(&h.pool, "02:00:00:00:00:02").await;
+    patch_device(&h, &cookie, other, json!({"trust_level":"trusted"})).await;
+    for i in 0..51 {
+        let level = if i % 2 == 0 { "normal" } else { "unknown" };
+        let reply = patch_device(&h, &cookie, id, json!({"trust_level":level})).await;
+        assert_eq!(reply.status, StatusCode::OK);
+    }
+    assert_eq!(count(&h.pool, "device_risk_history").await, 51);
+    let page = history(&h, &cookie, id).await;
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 50);
+    assert!(items
+        .windows(2)
+        .all(|pair| pair[0]["id"].as_i64().unwrap() > pair[1]["id"].as_i64().unwrap()));
+    assert!(items.iter().all(|item| item["review"]["device_id"] == id));
+    assert_eq!(items[0]["review"]["trust_level"], "normal");
+    assert_eq!(items[49]["review"]["trust_level"], "unknown");
+    assert_eq!(
+        history(&h, &cookie, other).await["items"][0]["review"]["device_id"],
+        other
+    );
 }
 
 #[sqlx::test(migrations = "../../migrations")]

@@ -18,7 +18,6 @@ pub struct AppState {
     /// In-memory outcome of the latest discovery scans (not persisted).
     pub discovery: DiscoveryStatus,
     pub notifications: crate::webhook::Notifications,
-    pub(crate) risk_weights: Weights,
     pub(crate) observations: crate::observations::ObservationCache,
     /// Runs port scans in the background.
     pub scans: ScanRunner,
@@ -51,7 +50,6 @@ impl AppState {
             auth: Arc::new(auth),
             discovery: DiscoveryStatus::default(),
             notifications: Default::default(),
-            risk_weights: Weights::default(),
             observations: Default::default(),
             scans: ScanRunner::new(ScanConfig::default()),
             schedule_changed: Arc::new(tokio::sync::Notify::new()),
@@ -60,13 +58,19 @@ impl AppState {
 
     /// Selects the rule magnitudes for this API instance.
     pub fn with_risk_weights(mut self, weights: Weights) -> Self {
-        self.risk_weights = weights;
+        self.scans.risk_weights = weights;
         self
+    }
+
+    /// Requests and background scans must use the same policy.
+    pub(crate) fn risk_weights(&self) -> Weights {
+        self.scans.risk_weights
     }
 
     /// Replaces how port scans run (the nmap binary, limits, allowed ranges).
     pub fn with_scan_config(mut self, config: ScanConfig) -> Self {
+        let weights = self.risk_weights();
         self.scans = ScanRunner::new(config);
-        self
+        self.with_risk_weights(weights)
     }
 }
