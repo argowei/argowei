@@ -143,7 +143,7 @@ fn disabled_and_unavailable_are_distinct_and_expose_only_status() {
     assert_eq!(
         serde_json::to_value(disabled.snapshot()).unwrap(),
         json!({
-            "mode": "disabled", "delivered": 0, "failed": 0, "dropped": 0,
+            "mode": "disabled", "delivered": 0, "failed": 0, "dropped": 0, "test": "idle",
             "last_failure": null, "last_success_at": null, "last_failure_at": null
         })
     );
@@ -192,5 +192,44 @@ async fn scans_do_not_wait_for_a_stalled_receiver_or_full_queue() {
     assert_eq!(status.mode, delivery::Mode::Enabled);
     assert_eq!(status.dropped, 1);
     assert_eq!(status.delivered + status.failed, 0);
+    assert!(notifications.queue_test().is_err());
     assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn test_messages_are_limited_and_tracked_separately() {
+    use delivery::TestState;
+    for (code, outcome) in [
+        (StatusCode::OK, TestState::Delivered),
+        (StatusCode::BAD_REQUEST, TestState::Failed),
+    ] {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let hook = receiver(Router::new().route(
+            "/hook",
+            post(move |Json(body): Json<Value>| async move {
+                tx.send(body).unwrap();
+                code
+            }),
+        ))
+        .await;
+        let notifications = Notifications::spawn(Some(hook));
+        notifications.queue_test().unwrap();
+        assert_eq!(notifications.snapshot().test, TestState::Pending);
+        assert!(matches!(
+            notifications.clone().queue_test(),
+            Err(crate::error::ApiError::TooManyRequests { .. })
+        ));
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while notifications.snapshot().test == TestState::Pending {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let status = notifications.snapshot();
+        assert_eq!(status.test, outcome);
+        assert_eq!(status.delivered + status.failed + status.dropped, 0);
+        assert_eq!(rx.try_recv().unwrap(), json!({"type":"webhook.test"}));
+        assert!(rx.try_recv().is_err());
+    }
 }

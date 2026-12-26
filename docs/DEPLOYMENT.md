@@ -114,6 +114,14 @@ failure category or HTTP status. Failed attempts are logged without receiver
 details. With delivery enabled, only Argowei log targets are allowed, even
 when `RUST_LOG=trace`.
 
+Open **Alerts → Webhook delivery** to inspect these counters. **Send test**
+queues `{"type":"webhook.test"}` through the same worker. The button uses
+authenticated `POST /api/alerts/webhook/test` with no arguments. A 202
+means queued. The panel polls the latest test result while expanded.
+Test results are shared by all sessions, separate from alert counters.
+Each server accepts at most one test per minute and refuses tests while
+summaries are waiting. A receiver must understand the generic JSON format.
+
 ## 3. Docker Compose (host network)
 
 The Compose workflow builds and smoke-tests the API and dashboard on native
