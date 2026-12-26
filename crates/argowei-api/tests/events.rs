@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use argowei_api::events::record;
 use argowei_core::events::{DeviceDiscovered, Event};
 use axum::http::{Method, StatusCode};
@@ -13,6 +15,28 @@ use sqlx::PgPool;
 
 const PHONE: &str = "aa:bb:cc:00:00:01";
 const PRINTER: &str = "aa:bb:cc:00:00:02";
+
+/// Other SQLx tests use separate databases on the same cluster. A sibling
+/// transaction can end between the timeline's snapshot and its activity
+/// lookup. Its xid then has no known database and temporarily holds back
+/// newer events. Wait for the fixture to predate every running xid before
+/// testing a complete page. Never retry an API result or wait mid-writer.
+async fn settle_fixture(pool: &PgPool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM events \
+             WHERE tx_id >= pg_snapshot_xmin(pg_current_snapshot()))",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("an older transaction still overlaps the timeline fixture");
+}
 
 async fn events(h: &Harness, cookie: &str, query: &str) -> Value {
     let reply = send(
@@ -67,6 +91,7 @@ async fn discovery_events_appear_newest_first_with_their_device(pool: PgPool) {
     let (h, cookie) = admin(pool).await;
     scan(&h, &[host(10, PHONE)], t0()).await;
     scan(&h, &[host(11, PRINTER)], t0() + minutes(5)).await;
+    settle_fixture(&h.pool).await;
 
     let page = events(&h, &cookie, "").await;
     assert_eq!(types_of(&page), ["device.discovered", "device.discovered"]);
@@ -100,6 +125,7 @@ async fn filters_narrow_the_timeline(pool: PgPool) {
         .map(i64::from)
         .unwrap();
 
+    settle_fixture(&h.pool).await;
     let offline = events(&h, &cookie, "?type=device.offline").await;
     assert_eq!(types_of(&offline), ["device.offline"]);
     assert_eq!(offline["items"][0]["device"]["id"], phone);
@@ -124,6 +150,7 @@ async fn pages_follow_each_other_without_gaps_or_repeats(pool: PgPool) {
             .unwrap();
     }
 
+    settle_fixture(&h.pool).await;
     let mut seen = Vec::new();
     let mut query = "?limit=3".to_owned();
     loop {
@@ -147,6 +174,7 @@ async fn polling_with_after_returns_only_newer_events(pool: PgPool) {
     record(&h.pool, Utc::now(), None, &discovered(1))
         .await
         .unwrap();
+    settle_fixture(&h.pool).await;
     let first = events(&h, &cookie, "").await;
     let top = first["items"][0]["cursor"].as_str().unwrap().to_owned();
 
@@ -157,6 +185,7 @@ async fn polling_with_after_returns_only_newer_events(pool: PgPool) {
             .await
             .unwrap();
     }
+    settle_fixture(&h.pool).await;
     let newer = events(&h, &cookie, &format!("?after={top}")).await;
     assert_eq!(ids_of(&newer).len(), 3);
     assert_eq!(newer["truncated"], false);
@@ -177,6 +206,7 @@ async fn an_event_committed_late_is_not_skipped(pool: PgPool) {
     record(&h.pool, Utc::now(), None, &discovered(1))
         .await
         .unwrap();
+    settle_fixture(&h.pool).await;
     let before = events(&h, &cookie, "").await;
     let top = before["items"][0]["cursor"].as_str().unwrap().to_owned();
 
@@ -196,6 +226,7 @@ async fn an_event_committed_late_is_not_skipped(pool: PgPool) {
     assert!(ids_of(&during).is_empty(), "{during}");
 
     slow.commit().await.unwrap();
+    settle_fixture(&h.pool).await;
     let after = events(&h, &cookie, &format!("?after={top}")).await;
     let scan_ids: Vec<i64> = after["items"]
         .as_array()
