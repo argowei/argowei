@@ -65,12 +65,15 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
       @if (devices().length) {
         <div class="observation-bar">
           <div class="observation-source">
-            <span class="feed-pill" [attr.data-state]="feedState()">{{ feedLabel() }}</span>
-            <span class="observation-context">
+            <span class="feed-pill" [attr.data-state]="feedNotice() ? 'partial' : feedState()">{{
+              feedNotice() ? 'Partial' : feedLabel()
+            }}</span>
+            <span class="observation-context" role="status">
               {{
-                feedState() === 'unconfigured'
-                  ? 'Configure a discovery interface to see live evidence.'
-                  : 'Server neighbor cache and TCP sessions'
+                feedNotice() ??
+                  (feedState() === 'unconfigured'
+                    ? 'Configure a discovery interface to see live evidence.'
+                    : 'Server neighbor cache and TCP sessions')
               }}
             </span>
             @if (liveTime(); as time) {
@@ -362,6 +365,7 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
       color: var(--live);
     }
     .feed-pill[data-state='offline'],
+    .feed-pill[data-state='partial'],
     .live-conflict {
       color: var(--warn);
     }
@@ -633,6 +637,7 @@ export class DeviceList {
   private readonly observations = inject(ObservationsService);
   private readonly paused = new BehaviorSubject(false);
   protected readonly feedState = signal<ObservationState>('loading');
+  protected readonly feedNotice = signal<string | undefined>(undefined);
   protected readonly liveSnapshot = signal<ObservationSnapshot | null>(null);
   protected readonly liveDevices = computed(() => {
     const devices = new Map<number, Observation>();
@@ -667,8 +672,9 @@ export class DeviceList {
     this.observations
       .watch(this.paused)
       .pipe(takeUntilDestroyed())
-      .subscribe(({ state, snapshot }) => {
+      .subscribe(({ state, snapshot, notice }) => {
         this.feedState.set(state);
+        this.feedNotice.set(notice);
         this.liveSnapshot.set(snapshot);
       });
     // Polls on a timer; "Retry" triggers an immediate load. switchMap drops a

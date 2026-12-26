@@ -4,6 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DEVICE_POLL_MS } from '../../core/devices.service';
 import { Device } from '../../core/device.models';
 import { Group } from '../../core/group.models';
+import { ObservationSnapshot } from '../../core/observations.service';
 import { device, group, providePageTesting, sleep } from '../../testing';
 import { DeviceList } from './device-list';
 
@@ -48,14 +49,17 @@ describe('DeviceList', () => {
 
   afterEach(() => TestBed.inject(HttpTestingController).verify());
 
-  async function render(devices: Device[] | 'error' = [tv, printer, phone]): Promise<Rendered> {
+  async function render(
+    devices: Device[] | 'error' = [tv, printer, phone],
+    snapshot: ObservationSnapshot = { checkedAt: null, interfaces: [] },
+  ): Promise<Rendered> {
     const fixture = TestBed.createComponent(DeviceList);
     const http = TestBed.inject(HttpTestingController);
     fixture.detectChanges();
     await sleep();
 
     for (const observation of http.match('/api/observations')) {
-      observation.flush({ checkedAt: null, interfaces: [] });
+      observation.flush(snapshot);
     }
     const list = http.expectOne('/api/devices');
     // Answer groups first: forkJoin cancels the other request once one fails.
@@ -100,6 +104,42 @@ describe('DeviceList', () => {
       '/devices/2',
     );
     expect(r.el.textContent).toContain('3 of 3');
+  });
+
+  it('keeps observed sessions visible and clears the partial notice on recovery', async () => {
+    const sources = {
+      neighborCache: true,
+      ipv4DefaultRoutes: true,
+      ipv6DefaultRoutes: false,
+      tcpSessions: true,
+    };
+    const snapshot = {
+      checkedAt: '2026-01-01T11:00:00Z',
+      sources,
+      interfaces: [
+        {
+          name: 'lan0',
+          devices: {
+            [tv.id]: { gateway: false, mappingChanged: false, states: ['STALE'], tcpSessions: 1 },
+          },
+        },
+      ],
+    };
+    const r = await render([tv], snapshot);
+    const pill = r.el.querySelector('.feed-pill')!;
+    expect(pill.textContent?.trim()).toBe('Partial');
+    expect(r.el.querySelector('[role="status"].observation-context')?.textContent).toContain(
+      'IPv6 default routes unavailable',
+    );
+    expect(r.el.querySelector('.col-live')?.textContent).toContain('1 TCP session');
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    r.http
+      .expectOne('/api/observations')
+      .flush({ ...snapshot, sources: { ...sources, ipv6DefaultRoutes: true } });
+    r.fixture.detectChanges();
+    expect(pill.textContent?.trim()).toBe('Live');
+    expect(r.el.textContent).not.toContain('IPv6 default routes unavailable');
   });
 
   it('downloads only the visible devices with snapshot metadata and no notes', async () => {
