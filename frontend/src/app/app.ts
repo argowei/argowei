@@ -14,12 +14,13 @@ import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/rou
 import { EMPTY, catchError, map, of, switchMap, tap } from 'rxjs';
 
 import { ALERT_POLL_MS, AlertsService } from './core/alerts.service';
+import { API_BASE } from './core/api';
 import { AuthService } from './core/auth.service';
 import { poll } from './core/poll';
+import { PageContent } from './page-content';
 
 /** How often the top bar checks that the API is reachable. */
 const HEALTH_POLL_MS = 30_000;
-import { API_BASE } from './core/api';
 
 const SIDEBAR_PREFERENCE = 'argowei.sidebar.collapsed';
 const MOBILE_NAVIGATION = '(max-width: 780px)';
@@ -34,7 +35,7 @@ interface HealthResponse {
  */
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, NgTemplateOutlet],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, NgTemplateOutlet, PageContent],
   template: `
     <div
       class="workspace"
@@ -42,6 +43,9 @@ interface HealthResponse {
       [class.sidebar-collapsed]="sidebarCollapsed()"
     >
       @if (username()) {
+        <button type="button" class="skip-link" (click)="content.focus()">
+          Skip to main content
+        </button>
         <ng-template #navigation>
           <nav aria-label="Workspace">
             <span class="nav-group" aria-hidden="true">Network</span>
@@ -243,7 +247,7 @@ interface HealthResponse {
           </div>
         </dialog>
       }
-      <main>
+      <main appPageContent #content="appPageContent">
         <router-outlet />
       </main>
     </div>
