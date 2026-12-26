@@ -141,8 +141,15 @@ inclusive, on `occurred_at`), `limit` (1-200, default 50). The response is
   `truncated` is true, more new events exist than `limit`; reload from the top
   instead of prepending.
 
-Paging is stable while events are being written: an event can never appear
-behind a cursor a client already holds. Rows are ordered by the transaction
-that wrote them, and an event only becomes visible once every transaction that
-started before it has ended. In practice events show up a few milliseconds
-after they are committed.
+The API orders events by writer transaction ID and then row ID. It withholds
+newer rows while an earlier transaction could still commit an event in this
+database. This keeps late commits ahead of the polling cursor. A long-running
+writer can delay newer rows.
+
+On a shared PostgreSQL server, the API first identifies active transactions
+in other databases. A second statement reads the page and its visibility
+boundary from one fresh snapshot. A sibling that committed during the lookup
+can no longer hide a previously visible row. Only positively identified
+sibling transactions are excluded. An unknown transaction, including one
+that started between the two statements, may delay newer entries until the
+next poll. This costs one additional query per page.

@@ -11,12 +11,12 @@
 //!
 //! So every event also stores the id of the transaction that wrote it
 //! (`tx_id`, assigned in the database), and the list only serves events whose
-//! transaction is older than every transaction still running (`HORIZON`).
+//! transaction is older than every running transaction that could still
+//! commit an event here (`HORIZON`).
 //! Whatever commits later has a transaction id at least that large, so it
 //! sorts *after* everything already served, and ordering by `(tx_id, id)`
-//! never changes for rows a client has seen. The price: while some
-//! transaction runs, events written after it started wait until it ends
-//! (scan transactions take milliseconds).
+//! never changes for rows a client has seen. A long-running writer can
+//! delay newer events.
 
 use argowei_core::events::{Event, EventKind, Severity};
 use axum::extract::{Query, State};
@@ -33,19 +33,21 @@ use crate::device_summary::DeviceSummary;
 use crate::error::ApiError;
 use crate::state::AppState;
 
-/// The oldest transaction that may still commit events: the lowest running
-/// transaction id, ignoring transactions known to belong to *other*
-/// databases on the same server (they cannot write our events, and must not
-/// hold the timeline back, e.g. a backup or, in tests, the next test's
-/// database). A transaction that cannot be attributed is kept, so the
-/// horizon only ever errs towards waiting. With nothing running it is the
-/// snapshot's `xmax`, so everything committed is served.
+/// Sample known sibling transactions *before* taking the page snapshot.
+/// If a sibling commits between this snapshot and the activity lookup,
+/// its backend may already be gone. A fresh page snapshot will then no
+/// longer contain its xid either. Match the short backend xid here and
+/// carry only full snapshot IDs across the statement boundary.
+const SIBLINGS: &str = "SELECT x::text FROM pg_snapshot_xip(pg_current_snapshot()) AS x \
+    WHERE x::xid IN (SELECT backend_xid FROM pg_stat_activity \
+                     WHERE datname <> current_database() AND backend_xid IS NOT NULL)";
+
+/// Exclude only the previously identified sibling IDs. New or unattributed
+/// transactions still hold back later events until a subsequent request.
 const HORIZON: &str = "(WITH snap AS (SELECT pg_current_snapshot() AS s) \
     SELECT coalesce( \
         (SELECT min(x) FROM snap, pg_snapshot_xip(snap.s) AS x \
-         WHERE x::xid NOT IN (SELECT backend_xid FROM pg_stat_activity \
-                              WHERE datname IS DISTINCT FROM current_database() \
-                                AND backend_xid IS NOT NULL)), \
+         WHERE x::text <> ALL($10::text[])), \
         (SELECT pg_snapshot_xmax(s) FROM snap)))";
 
 const DEFAULT_PAGE_SIZE: i64 = 50;
@@ -281,6 +283,10 @@ async fn list(
         _ => (None, None, false),
     };
 
+    // Two autocommit statements on one connection guarantee a fresh
+    // snapshot even if the session defaults to repeatable read.
+    let mut conn = state.db.acquire().await?;
+    let siblings: Vec<String> = sqlx::query_scalar(SIBLINGS).fetch_all(&mut *conn).await?;
     let mut rows: Vec<EventRow> = sqlx::query_as(&format!(
         "SELECT e.id, e.tx_id::text AS tx_id, e.occurred_at, e.type, e.schema_version, \
                 e.severity, e.payload, e.device_id, d.name AS device_name, \
@@ -307,8 +313,10 @@ async fn list(
     .bind(cursor_id)
     .bind(newer)
     .bind(filter.limit + 1)
-    .fetch_all(&state.db)
+    .bind(siblings)
+    .fetch_all(&mut *conn)
     .await?;
+    drop(conn);
 
     let more = rows.len() as i64 > filter.limit;
     rows.truncate(filter.limit as usize);

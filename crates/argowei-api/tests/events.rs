@@ -11,16 +11,14 @@ use axum::http::{Method, StatusCode};
 use chrono::Utc;
 use common::*;
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{Connection, PgConnection, PgPool};
 
 const PHONE: &str = "aa:bb:cc:00:00:01";
 const PRINTER: &str = "aa:bb:cc:00:00:02";
 
-/// Other SQLx tests use separate databases on the same cluster. A sibling
-/// transaction can end between the timeline's snapshot and its activity
-/// lookup. Its xid then has no known database and temporarily holds back
-/// newer events. Wait for the fixture to predate every running xid before
-/// testing a complete page. Never retry an API result or wait mid-writer.
+/// Isolate complete-page fixtures from unrelated cluster activity. Never
+/// retry an API result or wait while a test deliberately holds a writer.
 async fn settle_fixture(pool: &PgPool) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while sqlx::query_scalar::<_, bool>(
@@ -196,6 +194,92 @@ async fn polling_with_after_returns_only_newer_events(pool: PgPool) {
         capped["truncated"], true,
         "the client must reload, not prepend"
     );
+}
+
+/// Hold the activity lookup until a sibling transaction has disappeared.
+/// Only this reader sees the temporary view. The underlying data and the
+/// snapshot used by the endpoint both come from PostgreSQL.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_sibling_commit_does_not_hide_previously_served_events(
+    options: PgPoolOptions,
+    connection: PgConnectOptions,
+) {
+    let mut control = PgConnection::connect_with(&connection).await.unwrap();
+    let pool = options
+        .max_connections(1)
+        .connect_with(connection)
+        .await
+        .unwrap();
+    let (h, cookie) = admin(pool).await;
+    // SQLx runs the app in its own test database. The parent connection
+    // only allocates a transaction ID and never touches any tables.
+    let mut parent = PgConnection::connect(&std::env::var("DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let mut sibling = parent.begin().await.unwrap();
+    let other: String = sqlx::query_scalar("SELECT current_database() FROM pg_current_xact_id()")
+        .fetch_one(&mut *sibling)
+        .await
+        .unwrap();
+    let here: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(&h.pool)
+        .await
+        .unwrap();
+    assert_ne!(other, here);
+    for (id, when) in [(1, t0() - minutes(1)), (2, t0()), (3, t0())] {
+        record(&h.pool, when, None, &discovered(id)).await.unwrap();
+    }
+    let expected: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM events WHERE occurred_at = $1 ORDER BY tx_id DESC, id DESC",
+    )
+    .bind(t0())
+    .fetch_all(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(expected.len(), 2);
+    let time = t0().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let filter = &format!("?from={time}&to={time}");
+
+    sqlx::raw_sql(
+        "CREATE FUNCTION pg_temp.activity() RETURNS SETOF pg_catalog.pg_stat_activity
+         LANGUAGE plpgsql AS $$
+         BEGIN
+           PERFORM pg_advisory_xact_lock_shared(128);
+           RETURN QUERY SELECT * FROM pg_catalog.pg_stat_activity;
+         END $$;
+         CREATE TEMP VIEW pg_stat_activity AS SELECT * FROM pg_temp.activity();",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(ids_of(&events(&h, &cookie, filter).await), expected);
+    let mut gate = control.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM pg_advisory_xact_lock(128)")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
+    let (during, ()) = tokio::join!(events(&h, &cookie, filter), async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted
+                 AND $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(pid)
+            .fetch_one(&mut *gate)
+            .await
+            .unwrap()
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("reader did not reach the activity lookup");
+        sibling.commit().await.unwrap();
+        gate.commit().await.unwrap();
+    });
+    assert_eq!(ids_of(&during), expected);
+    assert_eq!(ids_of(&events(&h, &cookie, filter).await), expected);
+    h.pool.close().await;
 }
 
 /// The case the transaction-id cursor exists for: an event inserted first
