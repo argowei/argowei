@@ -359,8 +359,18 @@ curl -X POST http://localhost:8000/api/alerts/1/resolve -b cookies.txt
 Each alert carries `suggested_actions`. *Trust* and *Restrict* only classify
 the device (trust level) and then resolve the alert. *Block* and *Quarantine*
 are listed but disabled until enforcement (gateway or router integration)
-exists. Alerts are not pushed over a WebSocket yet; the dashboard polls every
-15 seconds.
+exists.
+
+**Active** includes open and acknowledged alerts. The navigation badge counts
+only open alerts. The dashboard checks the first page every 15 seconds.
+**List updated** gives the local time of the last successful first-page read.
+Use **Refresh** to check it immediately.
+
+**Load more** pauses automatic list updates while you read older alerts. The
+counts continue to refresh independently. **Show latest** replaces the list
+and resumes polling once the first page loads successfully. If the request
+fails, the older pages stay visible. Switching views or completing an alert
+action starts a fresh list.
 
 ## Device names
 

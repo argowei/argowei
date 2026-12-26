@@ -1,7 +1,18 @@
-import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+  viewChildren,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { EMPTY, Observable, catchError, merge, switchMap, tap } from 'rxjs';
+import { Observable, Subscription, switchMap } from 'rxjs';
 
 import { describeApiError } from '../../core/api-error';
 import { ALERT_POLL_MS, AlertsService } from '../../core/alerts.service';
@@ -10,6 +21,8 @@ import { DevicesService } from '../../core/devices.service';
 import { TrustLevel } from '../../core/device.models';
 import { poll } from '../../core/poll';
 import { TimeAgoPipe } from '../../shared/time-ago.pipe';
+
+type ListRead = 'load' | 'poll' | 'refresh' | 'older';
 
 /** Actions that only classify the device; the rest need enforcement. */
 const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> = {
@@ -23,7 +36,7 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
  */
 @Component({
   selector: 'app-alert-list',
-  imports: [RouterLink, TimeAgoPipe],
+  imports: [DatePipe, RouterLink, TimeAgoPipe],
   template: `
     <section class="page">
       <header class="page-head">
@@ -68,14 +81,42 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
         }
       }
 
-      @if (loading()) {
+      @if (checkedAt(); as checked) {
+        <div class="refresh-bar">
+          <div>
+            <span role="status" class="paused">{{ history() ? 'Auto-refresh paused' : '' }}</span>
+            List updated
+            <time [attr.datetime]="checked" [title]="checked | date: 'medium'">{{
+              checked | date: 'HH:mm:ss'
+            }}</time>
+          </div>
+          <button
+            type="button"
+            class="secondary refresh"
+            [attr.aria-disabled]="reading()"
+            (click)="refresh()"
+          >
+            {{ pending() === 'refresh' ? 'Refreshing…' : history() ? 'Show latest' : 'Refresh' }}
+          </button>
+        </div>
+        @if (error()) {
+          <p class="banner warn" role="alert">
+            Could not refresh. {{ error() }}
+            @if (alerts().length) {
+              Showing the last known alerts.
+            }
+          </p>
+        }
+      }
+
+      @if (pending() === 'load') {
         <p class="state" role="status">Loading alerts…</p>
-      } @else if (error() && !alerts().length) {
+      } @else if (error() && !checkedAt()) {
         <div class="state" role="alert">
           <p>Could not load alerts. {{ error() }}</p>
           <button type="button" (click)="reload()">Retry</button>
         </div>
-      } @else if (!alerts().length) {
+      } @else if (!alerts().length && !error()) {
         <div class="state">
           @if (view() === 'active') {
             <p><strong>No active alerts.</strong></p>
@@ -86,21 +127,16 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
             <p>No resolved alerts yet.</p>
           }
         </div>
-      } @else {
-        @if (error()) {
-          <p class="banner warn" role="alert">
-            Could not refresh: {{ error() }} Showing the last known alerts.
-          </p>
-        }
+      } @else if (alerts().length) {
         <ul class="alerts">
           @for (alert of alerts(); track alert.id) {
             <li class="alert" [class.resolved]="alert.status === 'resolved'">
               <div class="top">
                 <span class="pill" [class]="'sev-' + alert.severity">{{ alert.severity }}</span>
-                <h2>
+                <h2 #heading tabindex="-1">
                   {{ title(alert) }}
                   @if (alert.device; as device) {
-                    : <a [routerLink]="['/devices', device.id]">{{ device.display_name }}</a>
+                    · <a [routerLink]="['/devices', device.id]">{{ device.display_name }}</a>
                   }
                 </h2>
                 <span class="pill status" [class]="'st-' + alert.status">{{ alert.status }}</span>
@@ -157,14 +193,24 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
             </li>
           }
         </ul>
+        @if (olderError()) {
+          <p class="banner warn" role="alert">Could not load older alerts. {{ olderError() }}</p>
+        }
         @if (nextBefore() !== null) {
           <button
             type="button"
+            #more
             class="secondary more"
-            [disabled]="loadingMore()"
-            (click)="loadMore()"
+            [attr.aria-disabled]="reading()"
+            (click)="loadMore(more)"
           >
-            {{ loadingMore() ? 'Loading…' : 'Load more' }}
+            {{
+              pending() === 'older'
+                ? 'Loading…'
+                : olderError()
+                  ? 'Retry loading older alerts'
+                  : 'Load more'
+            }}
           </button>
         }
       }
@@ -198,7 +244,35 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
     }
     .view[aria-pressed='true'] {
       color: var(--text);
-      border-color: var(--accent);
+      background: var(--accent-surface);
+      border-color: var(--accent-border);
+    }
+    .refresh-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.6rem;
+      margin-top: 1rem;
+      padding: 0.55rem 0.85rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--bg-card);
+      font-size: 0.85rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    button.refresh {
+      flex-shrink: 0;
+      color: var(--text);
+    }
+    .paused {
+      display: block;
+      color: var(--warn);
+      font-weight: 600;
+    }
+    [aria-disabled='true'] {
+      color: var(--muted);
+      cursor: progress;
     }
     .count {
       margin-left: 0.4rem;
@@ -224,8 +298,8 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
       border-radius: 0.8rem;
       background: var(--bg-card);
     }
-    .alert.resolved {
-      opacity: 0.7;
+    .resolved .meta {
+      margin-bottom: 0;
     }
     .top {
       display: flex;
@@ -238,6 +312,11 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
       font-size: 1rem;
       flex: 1 1 12rem;
       overflow-wrap: anywhere;
+    }
+    .top h2:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+      scroll-margin-block: 5rem;
     }
     .meta {
       margin: 0.4rem 0 0.8rem;
@@ -278,6 +357,37 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
     .more {
       margin-top: 1rem;
     }
+    @media (max-width: 580px) {
+      .views,
+      .actions {
+        display: grid;
+        width: 100%;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      button {
+        min-height: 44px;
+        overflow-wrap: anywhere;
+      }
+      .actions button {
+        padding-inline: 0.25rem;
+      }
+      .spacer {
+        display: none;
+      }
+      .alert {
+        padding: 0.9rem;
+      }
+      .top {
+        justify-content: space-between;
+      }
+      .top h2 {
+        flex-basis: 100%;
+        order: 1;
+      }
+      .refresh-bar {
+        flex-wrap: wrap;
+      }
+    }
   `,
 })
 export class AlertList {
@@ -288,10 +398,18 @@ export class AlertList {
   protected readonly view = signal<AlertView>('active');
   protected readonly alerts = signal<Alert[]>([]);
   protected readonly nextBefore = signal<number | null>(null);
-  protected readonly loading = signal(true);
-  protected readonly loadingMore = signal(false);
+  protected readonly pending = signal<ListRead | null>(null);
+  protected readonly reading = computed(
+    () => this.pending() === 'older' || this.pending() === 'refresh',
+  );
+  protected readonly checkedAt = signal<string | null>(null);
+  protected readonly history = signal(false);
   protected readonly error = signal<string | null>(null);
-  private readonly pagesLoaded = signal(1);
+  protected readonly olderError = signal<string | null>(null);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly injector = inject(Injector);
+  private readonly headings = viewChildren<ElementRef<HTMLHeadingElement>>('heading');
+  private currentRead?: Subscription;
   private readonly working = signal<ReadonlySet<number>>(new Set());
   private readonly failures = signal<Readonly<Record<number, string>>>({});
 
@@ -302,89 +420,85 @@ export class AlertList {
   });
 
   constructor() {
-    this.load();
-    this.api.loadStatus().subscribe({ error: () => undefined });
+    this.reload();
+    this.api
+      .loadStatus()
+      .pipe(takeUntilDestroyed())
+      .subscribe({ error: () => undefined });
 
-    // The first page was just loaded; refresh it in the background from the
-    // next interval on.
+    // The shell already polls the badge and baseline independently of this list.
     poll(this.pollMs, { immediate: false })
-      .pipe(
-        switchMap(() => merge(this.refresh(), this.api.loadStatus().pipe(catchError(() => EMPTY)))),
-        takeUntilDestroyed(inject(DestroyRef)),
-      )
-      .subscribe();
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => {
+        if (!this.pending() && !this.history()) this.read('poll');
+      });
   }
 
   protected show(view: AlertView): void {
     if (this.view() === view) return;
     this.view.set(view);
-    this.alerts.set([]);
-    this.nextBefore.set(null);
-    this.load();
+    this.reload();
   }
 
   protected reload(): void {
-    this.load();
+    this.alerts.set([]);
+    this.nextBefore.set(null);
+    this.checkedAt.set(null);
+    this.history.set(false);
+    this.error.set(null);
+    this.olderError.set(null);
+    this.read('load');
   }
 
-  private load(): void {
-    this.loading.set(true);
-    this.error.set(null);
-    this.pagesLoaded.set(1);
-    const view = this.view();
-    this.api.list(view).subscribe({
-      next: (page) => {
-        if (view !== this.view()) return;
-        this.alerts.set(page.items);
-        this.nextBefore.set(page.next_before);
-        this.loading.set(false);
-      },
-      error: (error: unknown) => {
-        this.error.set(describeApiError(error));
-        this.loading.set(false);
-      },
-    });
+  protected refresh(): void {
+    if (!this.reading()) this.read('refresh');
+  }
+
+  protected loadMore(button: HTMLButtonElement): void {
+    if (this.reading() || this.nextBefore() === null) return;
+    this.history.set(true);
+    this.read('older', button);
   }
 
   /**
-   * Refreshes the first page in the background. Skipped while a load is under
-   * way or older pages are on screen, so a poll never collapses what the user
-   * is reading.
+   * Only one read owns the rows and cursor. Cancel even when returning to the
+   * same view, and let an explicit page request supersede a background poll.
+   * Keep older rows until a replacement has actually arrived.
    */
-  private refresh(): Observable<unknown> {
-    if (this.loading() || this.loadingMore() || this.pagesLoaded() > 1) return EMPTY;
-
-    const view = this.view();
-    return this.api.list(view).pipe(
-      tap((page) => {
-        if (view !== this.view()) return;
-        this.alerts.set(page.items);
-        this.nextBefore.set(page.next_before);
-        this.error.set(null);
-      }),
-      catchError((error: unknown) => {
-        this.error.set(describeApiError(error));
-        return EMPTY;
-      }),
-    );
-  }
-
-  protected loadMore(): void {
-    const before = this.nextBefore();
-    if (before === null || this.loadingMore()) return;
-    this.loadingMore.set(true);
-    this.api.list(this.view(), before).subscribe({
-      next: (page) => {
-        this.alerts.update((current) => [...current, ...page.items]);
-        this.nextBefore.set(page.next_before);
-        this.pagesLoaded.update((n) => n + 1);
-        this.loadingMore.set(false);
-      },
-      error: (error: unknown) => {
-        this.error.set(describeApiError(error));
-        this.loadingMore.set(false);
-      },
-    });
+  private read(kind: ListRead, button?: HTMLButtonElement): void {
+    this.currentRead?.unsubscribe();
+    this.pending.set(kind);
+    const older = kind === 'older';
+    this.currentRead = this.api
+      .list(this.view(), older ? this.nextBefore() : null)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (page) => {
+          if (older) {
+            const first = this.alerts().length;
+            this.alerts.update((rows) => [...rows, ...page.items]);
+            // Do not move focus if the reader left the button during the request.
+            if (page.items.length && button?.matches(':focus')) {
+              afterNextRender(() => this.headings()[first]?.nativeElement.focus(), {
+                injector: this.injector,
+              });
+            }
+          } else {
+            this.alerts.set(page.items);
+            this.checkedAt.set(new Date().toISOString());
+            this.history.set(false);
+            this.error.set(null);
+          }
+          this.olderError.set(null);
+          this.nextBefore.set(page.next_before);
+          this.pending.set(null);
+        },
+        error: (error: unknown) => {
+          const message = older ? this.olderError : this.error;
+          message.set(describeApiError(error));
+          this.pending.set(null);
+        },
+      });
   }
 
   protected busy(id: number): boolean {
@@ -427,7 +541,7 @@ export class AlertList {
     request.subscribe({
       next: () => {
         this.finish(alert.id);
-        this.load();
+        if (!this.destroyRef.destroyed) this.reload();
         this.api.loadStatus().subscribe({ error: () => undefined });
       },
       error: (error: unknown) => {
