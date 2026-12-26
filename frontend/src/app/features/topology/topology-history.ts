@@ -1,7 +1,6 @@
+import { Location } from '@angular/common';
 import { Injectable, inject } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { NavigationStart, Router } from '@angular/router';
-import { filter, map } from 'rxjs';
+import { Router } from '@angular/router';
 
 import { AuthService, Session } from '../../core/auth.service';
 
@@ -9,40 +8,44 @@ const MAX_VISITS = 8;
 
 /** A position in the graph, never a copy of the inventory or live evidence. */
 export interface TopologyVisit {
+  readonly key: string;
   interfaceName?: string;
   search?: string;
   deviceId?: number | null;
-  readonly profileLink: object;
+}
+
+function newVisit(): TopologyVisit {
+  // Angular navigation IDs restart after a reload while old entries can survive.
+  return { key: crypto.getRandomValues(new Uint32Array(4)).join('-') };
 }
 
 @Injectable({ providedIn: 'root' })
 export class TopologyHistory {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
-  // Searches may contain addresses. Keep them out of URLs and serialized history.
-  private readonly visits = new WeakMap<Session, Map<number, TopologyVisit>>();
-  private readonly restoredId = toSignal(
-    this.router.events.pipe(
-      filter((event) => event instanceof NavigationStart),
-      map((event) =>
-        event.navigationTrigger === 'popstate' ? event.restoredState?.navigationId : undefined,
-      ),
-    ),
-  );
+  private readonly location = inject(Location);
+  private readonly visits = new WeakMap<Session, Map<string, TopologyVisit>>();
 
   open(): TopologyVisit {
     const session = this.auth.session();
     const navigation = this.router.currentNavigation();
-    if (session?.kind !== 'authenticated' || !navigation) return { profileLink: {} };
+    if (session?.kind !== 'authenticated' || !navigation) return newVisit();
 
-    const entries = this.visits.get(session) ?? new Map<number, TopologyVisit>();
+    const entries = this.visits.get(session) ?? new Map<string, TopologyVisit>();
     this.visits.set(session, entries);
-    const previous = this.restoredId();
-    const restored = previous === undefined ? undefined : entries.get(previous);
-    const visit = restored ?? { profileLink: {} };
-    // Angular assigns a fresh ID even when traversing the same history entry.
-    if (previous !== undefined) entries.delete(previous);
-    entries.set(navigation.id, visit);
+    const key =
+      navigation.trigger === 'popstate' ? navigation.extras.state?.['topologyVisit'] : null;
+    const restored = typeof key === 'string' ? entries.get(key) : undefined;
+    const visit = restored ?? newVisit();
+    if (!restored) {
+      // Only the opaque key goes into history. Preserve Angular's own entry state.
+      this.location.replaceState(this.location.path(true), '', {
+        ...(this.location.getState() as object),
+        topologyVisit: visit.key,
+      });
+    }
+    entries.delete(visit.key);
+    entries.set(visit.key, visit);
     if (entries.size > MAX_VISITS) entries.delete(entries.keys().next().value!);
     return visit;
   }

@@ -107,7 +107,7 @@
         <a
           id="inventory-link"
           [routerLink]="selectedId() === null ? null : ['/devices', selectedId()]"
-          [info]="visit.profileLink"
+          [info]="profileOrigin(selectedId())"
           aria-describedby="device-name"
           >Open in inventory <span aria-hidden="true">→</span></a
         >

@@ -624,7 +624,8 @@ After **Open in inventory**, browser Back restores the interface, search
 and selected device when still available. The graph fetches current evidence
 and finds the device's page again, even if the screen width or sort order
 has changed. The dashboard keeps up to eight topology visits in memory per
-signed-in session. It keeps searches out of URLs and browser history state.
+signed-in session. Browser history stores an opaque visit key. The search
+and selection stay in memory and never enter the topology URL.
 Opening Topology from the menu, reloading or signing in again starts fresh.
 
 With Linux and iproute2 available (included in the API container), Argowei

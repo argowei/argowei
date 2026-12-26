@@ -61,7 +61,11 @@ export const LOAD_TOPOLOGY = new InjectionToken<() => Promise<TopologyRenderer>>
 })
 export class Topology {
   protected readonly selectedId = signal<number | null>(null);
-  protected readonly visit = inject(TopologyHistory).open();
+  private readonly visit = inject(TopologyHistory).open();
+
+  protected profileOrigin(id: number | null): string {
+    return this.visit.key + '/' + id;
+  }
 
   constructor() {
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
@@ -76,7 +80,7 @@ export class Topology {
     // should restore focus, and only if the user hasn't focused another control.
     const source = inject(Router).currentNavigation()?.previousNavigation?.extras.info;
     const target = this.visit.deviceId;
-    if (source === this.visit.profileLink && target != null) {
+    if (target != null && source === this.profileOrigin(target)) {
       const restore = afterRenderEffect(() => {
         const selected = this.selectedId();
         if (selected === null) return;

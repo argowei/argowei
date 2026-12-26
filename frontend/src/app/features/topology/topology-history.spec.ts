@@ -87,7 +87,20 @@ describe('Topology history', () => {
     await vi.waitFor(() => expect(link()).toBe('/devices/1'));
     const open = () => navigate(() => find('#inventory-link').click());
     const back = () => navigate(() => location.back());
-    return { viewport, devices, location, auth, find, search, scope, link, open, back, harness };
+    return {
+      viewport,
+      devices,
+      location,
+      auth,
+      find,
+      search,
+      scope,
+      link,
+      open,
+      back,
+      harness,
+      navigate,
+    };
   }
 
   it('restores a filtered selection on Back without serializing the search', async () => {
@@ -139,6 +152,34 @@ describe('Topology history', () => {
     await back();
     await vi.waitFor(() => expect(link()).toBe('/devices/2'));
     expect(search().value).toBe('Lab 2');
+  });
+
+  it('ignores a prior document’s entry even if the router navigation ID matches', async () => {
+    const { location, search, scope, link, open, back } = await render();
+    search().value = 'Lab 3';
+    search().dispatchEvent(new Event('input'));
+    await vi.waitFor(() => expect(link()).toBe('/devices/3'));
+    const state = location.getState() as { navigationId: number; topologyVisit: string };
+    expect(state.navigationId).toBeGreaterThan(0);
+    expect(state.topologyVisit).toBeTruthy();
+    location.replaceState('/topology', '', { ...state, topologyVisit: 'prior-document' });
+    await open();
+    await back();
+    await vi.waitFor(() => expect(scope().value).toBe('empty'));
+    expect(search().value).toBe('');
+    expect(link()).toBeNull();
+  });
+
+  it('does not focus another device if the selection changes during navigation', async () => {
+    const { find, search, link, navigate, back } = await render();
+    await navigate(() => {
+      find('#inventory-link').click();
+      search().value = 'Lab 3';
+      search().dispatchEvent(new Event('input'));
+    });
+    await back();
+    await vi.waitFor(() => expect(link()).toBe('/devices/3'));
+    expect(document.activeElement).not.toBe(find('#inventory-link'));
   });
 
   it('leaves the previous visit behind after a new login with the same username', async () => {
