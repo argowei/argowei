@@ -1,10 +1,19 @@
 import { HttpTestingController } from '@angular/common/http/testing';
+import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Router, provideRouter, withComponentInputBinding } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { Subject, firstValueFrom, isObservable } from 'rxjs';
 
+import { routes } from '../../app.routes';
+import { AuthService } from '../../core/auth.service';
 import { Device } from '../../core/device.models';
 import { device, group, providePageTesting, sleep } from '../../testing';
 import { DeviceDetail, diff } from './device-detail';
 import { SCAN_POLL_MS } from '../../core/scans.service';
+
+@Component({ template: '' })
+class Destination {}
 
 const stored = device({
   id: 7,
@@ -80,9 +89,14 @@ describe('DeviceDetail', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [...providePageTesting(), { provide: SCAN_POLL_MS, useValue: 0 }],
+      providers: [
+        ...providePageTesting(),
+        provideRouter([], withComponentInputBinding()),
+        { provide: SCAN_POLL_MS, useValue: 0 },
+      ],
     });
     http = TestBed.inject(HttpTestingController);
+    TestBed.inject(AuthService).session.set({ kind: 'authenticated', username: 'operator' });
   });
 
   afterEach(() => http.verify());
@@ -304,12 +318,178 @@ describe('DeviceDetail', () => {
     edit(r, '#label', 'Office printer');
     expect(saveButton(r.el).disabled).toBe(false);
 
-    r.el.querySelector<HTMLButtonElement>('button.secondary')!.click();
+    r.el.querySelector<HTMLButtonElement>('.actions button.secondary')!.click();
     r.fixture.detectChanges();
     await r.fixture.whenStable(); // ngModel writes values back asynchronously
     r.fixture.detectChanges();
     expect(saveButton(r.el).disabled).toBe(true);
     expect(r.el.querySelector<HTMLInputElement>('#label')!.value).toBe('Printer');
+  });
+
+  const unload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+  function leave(fixture: ComponentFixture<DeviceDetail>) {
+    const result = fixture.componentInstance.canLeave();
+    if (!isObservable(result)) throw new Error('Expected a pending navigation decision');
+    return result;
+  }
+
+  // jsdom has no native modal dialog implementation.
+  function stubDialog(el: HTMLElement): HTMLDialogElement {
+    const dialog = el.querySelector('dialog')!;
+    dialog.showModal = () => (dialog.open = true);
+    dialog.close = () => (dialog.open = false);
+    return dialog;
+  }
+
+  it('protects only actual changes and removes the reload warning on reset and teardown', async () => {
+    const r = await render();
+    edit(r, '#label', ' Printer ');
+    expect(r.fixture.componentInstance.canLeave()).toBe(true);
+    expect(unload()).toBe(true);
+    edit(r, '#notes', 'temporary');
+    expect(unload()).toBe(false);
+    r.el.querySelector<HTMLButtonElement>('.actions button.secondary')!.click();
+    r.fixture.detectChanges();
+    expect(unload()).toBe(true);
+    edit(r, '#notes', 'temporary');
+    r.fixture.destroy();
+    expect(unload()).toBe(true);
+  });
+
+  it('names changed fields without copying values and defaults to keeping edits', async () => {
+    const r = await render();
+    const dialog = stubDialog(r.el);
+    edit(r, '#label', 'test label');
+    edit(r, '#notes', 'test draft');
+    expect(r.el.querySelector('.change-count')!.textContent).toContain('2 unsaved changes');
+    const cancel = firstValueFrom(leave(r.fixture));
+    expect(dialog.open).toBe(true);
+    expect([...dialog.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+      'Label',
+      'Notes',
+    ]);
+    expect(dialog.textContent).not.toContain('test draft');
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    expect(await cancel).toBe(false);
+    expect(dialog.open).toBe(false);
+    expect(r.el.querySelector<HTMLTextAreaElement>('#notes')!.value).toBe('test draft');
+    const discard = firstValueFrom(leave(r.fixture));
+    dialog.querySelector<HTMLButtonElement>('.discard')!.click();
+    expect(await discard).toBe(true);
+    expect(r.fixture.componentInstance.canLeave()).toBe(true);
+    expect(dialog.open).toBe(false);
+    http.expectNone((req) => req.method === 'PATCH');
+  });
+
+  it('cleans up cancelled navigation and lets session expiry through', async () => {
+    const r = await render();
+    const dialog = stubDialog(r.el);
+    edit(r, '#label', 'draft');
+    const pending = leave(r.fixture).subscribe();
+    expect(dialog.open).toBe(true);
+    pending.unsubscribe();
+    expect(dialog.open).toBe(false);
+    TestBed.inject(AuthService).markExpired();
+    r.fixture.detectChanges();
+    expect(r.fixture.componentInstance.canLeave()).toBe(true);
+    expect(unload()).toBe(true);
+    expect(r.el.querySelector('form')).toBeNull();
+    expect(r.el.textContent).not.toContain('Printer');
+    expect(r.el.textContent).toContain('Session ended');
+  });
+
+  it('drops pending requests and private content when the session ends', async () => {
+    const r = await render();
+    edit(r, '#notes', 'temporary');
+    saveButton(r.el).click();
+    const pending = http.expectOne('/api/devices/7');
+    TestBed.inject(AuthService).markExpired();
+    r.fixture.detectChanges();
+    expect(pending.cancelled).toBe(true);
+    expect(r.el.querySelector('textarea')).toBeNull();
+    expect(r.fixture.componentInstance.canLeave()).toBe(true);
+  });
+
+  it('locks the editor through a delayed route load after discard', async () => {
+    const router = TestBed.inject(Router);
+    const destination = new Subject<typeof Destination>();
+    router.resetConfig([
+      routes.find((route) => route.path === 'devices/:id')!,
+      { path: 'devices', loadComponent: () => destination },
+    ]);
+    const harness = await RouterTestingHarness.create();
+    const profile = await harness.navigateByUrl('/devices/7', DeviceDetail);
+    http.expectOne('/api/groups').flush(groups);
+    http.expectOne('/api/devices/7').flush(stored);
+    harness.detectChanges();
+    await sleep();
+    const el = harness.routeNativeElement!;
+    const dialog = stubDialog(el);
+    const notes = el.querySelector<HTMLTextAreaElement>('#notes')!;
+    notes.value = 'draft';
+    notes.dispatchEvent(new Event('input'));
+    harness.detectChanges();
+    const moving = router.navigateByUrl('/devices');
+    await sleep();
+    expect(dialog.open).toBe(true);
+    dialog.querySelector<HTMLButtonElement>('.discard')!.click();
+    await sleep();
+    harness.detectChanges();
+    await sleep();
+    expect(profile.canLeave()).toBe(true);
+    expect(notes.value).toBe(stored.notes);
+    expect(notes.disabled).toBe(true);
+    destination.next(Destination);
+    destination.complete();
+    expect(await moving).toBe(true);
+  });
+
+  it('holds navigation during a save and releases it after success', async () => {
+    const r = await render();
+    edit(r, '#label', 'Office printer');
+    saveButton(r.el).click();
+    r.fixture.detectChanges();
+    await r.fixture.whenStable();
+    for (const id of ['label', 'notes', 'group', 'trust', 'type']) {
+      expect(r.el.querySelector<HTMLInputElement>('#' + id)!.disabled).toBe(true);
+    }
+    const result = firstValueFrom(leave(r.fixture));
+    http.expectOne('/api/devices/7').flush({ ...stored, label: 'Office printer' });
+    expect(await result).toBe(true);
+    r.fixture.detectChanges();
+    expect(unload()).toBe(true);
+    expect(r.fixture.componentInstance.canLeave()).toBe(true);
+  });
+
+  it('keeps the editor open with its draft if the pending save fails', async () => {
+    const r = await render();
+    edit(r, '#notes', 'temporary');
+    saveButton(r.el).click();
+    r.fixture.detectChanges();
+    const result = firstValueFrom(leave(r.fixture));
+    http.expectOne('/api/devices/7').flush({}, { status: 503, statusText: 'Unavailable' });
+    expect(await result).toBe(false);
+    r.fixture.detectChanges();
+    await r.fixture.whenStable();
+    const notes = r.el.querySelector<HTMLTextAreaElement>('#notes')!;
+    expect(notes.value).toBe('temporary');
+    expect(notes.disabled).toBe(false);
+    expect(unload()).toBe(false);
+  });
+
+  it('cancels old reads when the router reuses a profile for another device', async () => {
+    const fixture = TestBed.createComponent(DeviceDetail);
+    fixture.componentRef.setInput('id', '7');
+    fixture.detectChanges();
+    const stale = [http.expectOne('/api/devices/7'), http.expectOne('/api/groups')];
+    fixture.componentRef.setInput('id', '8');
+    fixture.detectChanges();
+    expect(stale.every((request) => request.cancelled)).toBe(true);
+    http.expectOne('/api/devices/8').flush(device({ id: 8, label: 'Second device' }));
+    http.expectOne('/api/groups').flush(groups);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('h1').textContent).toContain('Second device');
   });
 
   it('sends only the changed fields and shows the saved result', async () => {

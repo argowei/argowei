@@ -1,9 +1,19 @@
-import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
-import { forkJoin } from 'rxjs';
+import { Router, RouterLink } from '@angular/router';
+import { Observable, Subject, forkJoin, take, takeUntil, tap } from 'rxjs';
 
 import { describeApiError } from '../../core/api-error';
+import { AuthService } from '../../core/auth.service';
 import { DevicesService } from '../../core/devices.service';
 import {
   DEVICE_TYPES,
@@ -19,9 +29,20 @@ import { Group } from '../../core/group.models';
 import { StatusIndicator } from '../../shared/status-indicator';
 import { TimeAgoPipe } from '../../shared/time-ago.pipe';
 import { AddressTable } from './address-table';
+import { DeviceChanges } from './device-changes';
 import { DeviceScans } from './device-scans';
 import { NameSources } from './name-sources';
 import { TypeEvidence } from './type-evidence';
+
+const EMPTY_FORM: FormState = { label: '', group: 0, trust: 'unknown', type: null, notes: '' };
+
+const FIELD_NAMES: Record<keyof DevicePatch, string> = {
+  label: 'Label',
+  group_id: 'Group',
+  type_override: 'Device type',
+  trust_level: 'Trust level',
+  notes: 'Notes',
+};
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -44,13 +65,16 @@ type Tab = (typeof TABS)[number]['id'];
     TypeEvidence,
     AddressTable,
     NameSources,
+    DeviceChanges,
     DeviceScans,
   ],
   template: `
     <section class="page">
       <p><a routerLink="/devices">← All devices</a></p>
 
-      @if (loading()) {
+      @if (!signedIn()) {
+        <p class="state" role="status">Session ended. <a href="/login">Sign in</a></p>
+      } @else if (loading()) {
         <p class="state" role="status">Loading device…</p>
       } @else if (loadError()) {
         <div class="state" role="alert">
@@ -61,9 +85,10 @@ type Tab = (typeof TABS)[number]['id'];
         <header class="head">
           <h1>{{ d.display_name }}</h1>
           <app-status-indicator [online]="d.is_online" />
+          <app-device-changes [fields]="changedFields()" [saving]="saving()" />
         </header>
 
-        <div class="tabs" role="tablist" aria-label="Device sections">
+        <div class="tabs" [inert]="navigating()" role="tablist" aria-label="Device sections">
           @for (t of tabs; track t.id) {
             <button
               type="button"
@@ -86,6 +111,7 @@ type Tab = (typeof TABS)[number]['id'];
           <app-device-scans
             role="tabpanel"
             id="panel-scans"
+            [inert]="navigating()"
             aria-labelledby="tab-scans"
             [deviceId]="d.id"
           />
@@ -101,6 +127,7 @@ type Tab = (typeof TABS)[number]['id'];
                 maxlength="64"
                 autocomplete="off"
                 [placeholder]="d.name"
+                [disabled]="locked()"
                 [ngModel]="form().label"
                 (ngModelChange)="patchForm({ label: $event })"
               />
@@ -112,6 +139,7 @@ type Tab = (typeof TABS)[number]['id'];
               <select
                 id="group"
                 name="group"
+                [disabled]="locked()"
                 [ngModel]="form().group"
                 (ngModelChange)="patchForm({ group: $event })"
               >
@@ -124,6 +152,7 @@ type Tab = (typeof TABS)[number]['id'];
               <select
                 id="type"
                 name="type"
+                [disabled]="locked()"
                 [ngModel]="form().type"
                 (ngModelChange)="patchForm({ type: $event })"
               >
@@ -141,6 +170,7 @@ type Tab = (typeof TABS)[number]['id'];
               <select
                 id="trust"
                 name="trust"
+                [disabled]="locked()"
                 [ngModel]="form().trust"
                 (ngModelChange)="patchForm({ trust: $event })"
               >
@@ -155,6 +185,7 @@ type Tab = (typeof TABS)[number]['id'];
                 name="notes"
                 rows="5"
                 maxlength="2000"
+                [disabled]="locked()"
                 [ngModel]="form().notes"
                 (ngModelChange)="patchForm({ notes: $event })"
               ></textarea>
@@ -166,13 +197,13 @@ type Tab = (typeof TABS)[number]['id'];
                 <p class="ok" role="status">Saved.</p>
               }
               <div class="actions">
-                <button type="submit" [disabled]="!dirty() || saving()">
+                <button type="submit" [disabled]="!dirty() || locked()">
                   {{ saving() ? 'Saving…' : 'Save' }}
                 </button>
                 <button
                   type="button"
                   class="secondary"
-                  [disabled]="!dirty() || saving()"
+                  [disabled]="!dirty() || locked()"
                   (click)="reset()"
                 >
                   Reset
@@ -244,6 +275,9 @@ type Tab = (typeof TABS)[number]['id'];
       align-items: baseline;
       gap: 1rem;
       flex-wrap: wrap;
+    }
+    app-device-changes {
+      display: contents;
     }
     .head h1 {
       margin: 0;
@@ -355,6 +389,15 @@ type Tab = (typeof TABS)[number]['id'];
 })
 export class DeviceDetail {
   private readonly api = inject(DevicesService);
+  private readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
+  protected readonly signedIn = computed(() => this.auth.session()?.kind === 'authenticated');
+  // Guards run before a lazy destination finishes loading.
+  protected readonly navigating = computed(() => this.router.currentNavigation() !== null);
+  protected readonly locked = computed(() => this.saving() || this.navigating());
+  private readonly editPrompt = viewChild(DeviceChanges);
+  private readonly endEdit = new Subject<void>();
+  private readonly saveResult = new Subject<boolean>();
 
   /** The `:id` route parameter (bound through `withComponentInputBinding`). */
   readonly id = input.required<string>();
@@ -384,13 +427,7 @@ export class DeviceDetail {
   protected readonly loading = signal(true);
   protected readonly loadError = signal<string | null>(null);
 
-  protected readonly form = signal<FormState>({
-    label: '',
-    group: 0,
-    trust: 'unknown',
-    type: null,
-    notes: '',
-  });
+  protected readonly form = signal<FormState>(EMPTY_FORM);
   protected readonly saving = signal(false);
   protected readonly saved = signal(false);
   protected readonly saveError = signal<string | null>(null);
@@ -400,38 +437,76 @@ export class DeviceDetail {
     const device = this.device();
     return device ? diff(device, this.form()) : {};
   });
-  protected readonly dirty = computed(() => Object.keys(this.changes()).length > 0);
+  protected readonly changedFields = computed(() =>
+    (Object.keys(this.changes()) as (keyof DevicePatch)[]).map((field) => FIELD_NAMES[field]),
+  );
+  protected readonly dirty = computed(() => this.changedFields().length > 0);
 
   constructor() {
     // Also runs again when the route changes from one device to another.
-    effect(() => {
-      const id = Number(this.id());
+    effect((onCleanup) => {
+      const id = this.signedIn() ? Number(this.id()) : null;
+      onCleanup(() => this.endEdit.next());
       untracked(() => this.load(id));
+    });
+
+    effect((onCleanup) => {
+      if (!this.dirty() || !this.signedIn()) return;
+      const warn = (event: BeforeUnloadEvent) => {
+        event.preventDefault();
+        event.returnValue = true;
+      };
+      window.addEventListener('beforeunload', warn);
+      onCleanup(() => window.removeEventListener('beforeunload', warn));
     });
   }
 
-  private load(id: number): void {
-    this.loading.set(true);
+  canLeave(): boolean | Observable<boolean> {
+    // Logout and session expiry must always be able to remove the profile.
+    if (!this.signedIn()) return true;
+    if (this.saving()) return this.saveResult.pipe(take(1));
+    if (!this.dirty()) return true;
+    const prompt = this.editPrompt();
+    if (!prompt) return false;
+    return prompt.confirmDiscard().pipe(
+      // Redirects may run the guard again before the old component is destroyed.
+      tap((discard) => {
+        if (discard) this.reset();
+      }),
+    );
+  }
+
+  private load(id: number | null): void {
+    // Drop private state on expiry even if loading the sign-in page fails.
+    this.device.set(null);
+    this.groups.set([]);
+    this.form.set(EMPTY_FORM);
+    this.tab.set('overview');
+    this.saving.set(false);
+    this.loading.set(id !== null);
     this.loadError.set(null);
     this.saveError.set(null);
     this.saved.set(false);
+    if (id === null) return;
     if (!Number.isInteger(id)) {
       this.loadError.set('This is not a valid device.');
       this.loading.set(false);
       return;
     }
 
-    forkJoin({ device: this.api.get(id), groups: this.api.groups() }).subscribe({
-      next: ({ device, groups }) => {
-        this.groups.set(groups);
-        this.show(device);
-        this.loading.set(false);
-      },
-      error: (error: unknown) => {
-        this.loadError.set(describeApiError(error));
-        this.loading.set(false);
-      },
-    });
+    forkJoin({ device: this.api.get(id), groups: this.api.groups() })
+      .pipe(takeUntil(this.endEdit))
+      .subscribe({
+        next: ({ device, groups }) => {
+          this.groups.set(groups);
+          this.show(device);
+          this.loading.set(false);
+        },
+        error: (error: unknown) => {
+          this.loadError.set(describeApiError(error));
+          this.loading.set(false);
+        },
+      });
   }
 
   private show(device: Device): void {
@@ -440,6 +515,7 @@ export class DeviceDetail {
   }
 
   protected patchForm(change: Partial<FormState>): void {
+    if (this.locked()) return;
     this.saved.set(false);
     this.form.update((form) => ({ ...form, ...change }));
   }
@@ -453,21 +529,26 @@ export class DeviceDetail {
   protected save(): void {
     const device = this.device();
     const patch = this.changes();
-    if (!device || this.saving() || Object.keys(patch).length === 0) return;
+    if (!device || this.locked() || Object.keys(patch).length === 0) return;
 
     this.saving.set(true);
     this.saveError.set(null);
-    this.api.update(device.id, patch).subscribe({
-      next: (updated) => {
-        this.show(updated);
-        this.saving.set(false);
-        this.saved.set(true);
-      },
-      error: (error: unknown) => {
-        this.saveError.set(describeApiError(error));
-        this.saving.set(false);
-      },
-    });
+    this.api
+      .update(device.id, patch)
+      .pipe(takeUntil(this.endEdit))
+      .subscribe({
+        next: (updated) => {
+          this.show(updated);
+          this.saving.set(false);
+          this.saved.set(true);
+          this.saveResult.next(true);
+        },
+        error: (error: unknown) => {
+          this.saveError.set(describeApiError(error));
+          this.saving.set(false);
+          this.saveResult.next(false);
+        },
+      });
   }
 
   /** The first dropdown entry shows what "automatic" currently means. */

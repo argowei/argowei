@@ -1,6 +1,7 @@
 import { Routes } from '@angular/router';
 
 import { authGuard, loginGuard, setupGuard } from './core/auth.guard';
+import type { DeviceDetail } from './features/devices/device-detail';
 
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'overview' },
@@ -17,6 +18,7 @@ export const routes: Routes = [
   {
     path: 'devices/:id',
     canActivate: [authGuard],
+    canDeactivate: [(profile: DeviceDetail) => profile.canLeave()],
     loadComponent: () => import('./features/devices/device-detail').then((m) => m.DeviceDetail),
   },
   {
