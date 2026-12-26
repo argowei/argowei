@@ -25,7 +25,8 @@ npm start
 
 After sign-in, the first keyboard stop on a fresh page is **Skip to main content**.
 Opening another view moves focus to the main content at the top. In-place
-filter changes preserve focus, and the browser handles Back and Forward.
+filter changes preserve focus. Back and Forward use the previous scroll offset
+once the view loads. Changing data or viewport size can shift items at that offset.
 Tab titles identify the view without including device names or search terms.
 
 The dashboard lists devices at `/devices` (search, filter by status, trust and

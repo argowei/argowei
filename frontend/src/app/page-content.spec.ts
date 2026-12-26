@@ -1,9 +1,17 @@
 import { Location } from '@angular/common';
 import { provideLocationMocks } from '@angular/common/testing';
-import { Component } from '@angular/core';
+import { Component, PendingTasks } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { NavigationEnd, Router, RouterOutlet, provideRouter } from '@angular/router';
-import { filter, firstValueFrom } from 'rxjs';
+import {
+  Event,
+  NavigationEnd,
+  NavigationStart,
+  Router,
+  RouterOutlet,
+  Scroll,
+  provideRouter,
+} from '@angular/router';
+import { Subject, filter, firstValueFrom } from 'rxjs';
 
 import { routes } from './app.routes';
 import { PageContent } from './page-content';
@@ -94,7 +102,7 @@ describe('dashboard navigation', () => {
     expect(window.scrollTo).not.toHaveBeenCalled();
   });
 
-  it('updates the landmark name on Back without overriding history restoration', async () => {
+  it('updates the landmark name on Back without forcing a scroll to the top', async () => {
     const { main, fixture, visit } = await render();
     await visit('/devices/5');
     const completed = firstValueFrom(
@@ -105,5 +113,55 @@ describe('dashboard navigation', () => {
     await fixture.whenStable();
     expect(main.getAttribute('aria-label')).toBe('Devices');
     expect(window.scrollTo).toHaveBeenCalledTimes(1);
+  });
+});
+
+@Component({ imports: [PageContent], template: '<main appPageContent></main>' })
+class HistoryView {}
+
+describe('asynchronous history restoration', () => {
+  const end = new NavigationEnd(2, '/devices', '/devices');
+
+  async function loading() {
+    const events = new Subject<Event>();
+    const router = {
+      events,
+      lastSuccessfulNavigation: () => ({ id: end.id }),
+      routerState: { snapshot: { root: {} } },
+    };
+    vi.stubGlobal('scrollTo', vi.fn());
+    TestBed.configureTestingModule({ providers: [{ provide: Router, useValue: router }] });
+    const fixture = TestBed.createComponent(HistoryView);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const done = TestBed.inject(PendingTasks).add();
+    events.next(new Scroll(end, [0, 1528], null));
+    expect(window.scrollTo).not.toHaveBeenCalled();
+    return { events, done, fixture };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('restores a deep offset once delayed content is available', async () => {
+    const { done, fixture } = await loading();
+    done();
+    await fixture.whenStable();
+    expect(window.scrollTo).toHaveBeenCalledWith({ left: 0, top: 1528, behavior: 'instant' });
+  });
+
+  it('does not pull the user back after manual scrolling', async () => {
+    const { done, fixture } = await loading();
+    vi.stubGlobal('scrollY', 60);
+    done();
+    await fixture.whenStable();
+    expect(window.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('cancels the pending scroll if a new navigation starts', async () => {
+    const { events, done, fixture } = await loading();
+    events.next(new NavigationStart(3, '/alerts'));
+    done();
+    await fixture.whenStable();
+    expect(window.scrollTo).not.toHaveBeenCalled();
   });
 });
