@@ -1,0 +1,132 @@
+use super::*;
+use axum::http::StatusCode;
+use axum::routing::post;
+use axum::{Json, Router};
+use serde_json::Value;
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+
+#[test]
+fn credential_is_one_bounded_https_url() {
+    for valid in [
+        "https://receiver.example/hook?token=fake\n",
+        "https://[::1]:8443/hook\r\n",
+    ] {
+        assert!(parse_destination(valid).is_some());
+    }
+    for invalid in [
+        "",
+        "http://localhost/hook",
+        "file:///test",
+        "//receiver.example/",
+        "https://name:password@receiver.example/",
+        "https://receiver.example@/",
+        "https://receiver.example:99999/",
+        "https://receiver.example:bad/",
+        "https://receiver.example/#token",
+        "https://receiver.example/\\other",
+        "https://receiver.example/\nsecret",
+        "https://receiver.example/\n\n",
+        &format!(
+            "https://receiver.example/{}",
+            "a".repeat(MAX_BYTES as usize)
+        ),
+    ] {
+        assert!(parse_destination(invalid).is_none());
+    }
+}
+
+#[test]
+fn retry_only_transient_failures() {
+    assert!(Failure::Transport.retryable());
+    assert!(Failure::Timeout.retryable());
+    for code in [408, 429, 500, 503, 599] {
+        assert!(Failure::Http(code).retryable());
+    }
+    for code in [301, 307, 400, 401, 403, 404, 422] {
+        assert!(!Failure::Http(code).retryable());
+    }
+}
+
+// Plain HTTP is confined to this loopback fixture. Production uses HTTPS only.
+async fn receiver(routes: Router) -> Webhook {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let connector = HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_or_http()
+        .enable_http1()
+        .build();
+    Webhook::new(
+        format!("http://{address}/hook?key=fake").parse().unwrap(),
+        connector,
+    )
+}
+
+#[tokio::test]
+async fn posts_only_the_allowlisted_fields() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let hook = receiver(Router::new().route(
+        "/hook",
+        post(move |uri: Uri, Json(body): Json<Value>| async move {
+            tx.send((uri, body)).unwrap();
+            StatusCode::NO_CONTENT
+        }),
+    ))
+    .await;
+    hook.send(Message::NewDevices(3.try_into().unwrap()))
+        .await
+        .unwrap();
+    let (uri, body) = rx.try_recv().unwrap();
+    assert_eq!(uri, "/hook?key=fake");
+    assert_eq!(
+        body,
+        json!({"type":"device.new","severity":"warning","count":3})
+    );
+    hook.send(Message::Test).await.unwrap();
+    assert_eq!(rx.try_recv().unwrap().1, json!({"type":"webhook.test"}));
+}
+
+#[tokio::test]
+async fn redirects_are_terminal_and_response_details_stay_private() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let hook = receiver(
+        Router::new()
+            .route(
+                "/hook",
+                post(|| async {
+                    (
+                        StatusCode::TEMPORARY_REDIRECT,
+                        [(header::LOCATION, "/secret")],
+                        "private body",
+                    )
+                }),
+            )
+            .fallback(move || async move { tx.send(()).unwrap() }),
+    )
+    .await;
+    assert_eq!(hook.send(Message::Test).await, Err(Failure::Http(307)));
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn silent_receiver_times_out() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let hook = receiver(Router::new().route(
+        "/hook",
+        post(move || async move {
+            tx.send(()).unwrap();
+            std::future::pending::<()>().await
+        }),
+    ))
+    .await;
+    let delivery = tokio::spawn(async move { hook.send(Message::Test).await });
+    tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::pause();
+    tokio::time::advance(TIMEOUT).await;
+    assert_eq!(delivery.await.unwrap(), Err(Failure::Timeout));
+}

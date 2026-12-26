@@ -24,6 +24,8 @@ clap = { version = "4", features = ["derive"] }
 croner = "4"
 dotenvy = "0.15"
 http-body-util = "0.1"
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "tls12", "webpki-tokio"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 pnet = "0.35"
 rand = "0.8"
 roxmltree = "0.20"
