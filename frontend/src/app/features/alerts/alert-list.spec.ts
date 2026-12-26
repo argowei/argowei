@@ -4,7 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ALERT_POLL_MS } from '../../core/alerts.service';
 import { Alert, AlertPage, AlertsStatus, SuggestedAction } from '../../core/alerts.models';
 import { AlertList } from './alert-list';
-import { providePageTesting } from '../../testing';
+import { device, providePageTesting } from '../../testing';
 
 const ACTIONS: SuggestedAction[] = [
   { action: 'trust', label: 'Trust', available: true, effect: 'Sets the trust level to trusted.' },
@@ -167,6 +167,51 @@ describe('AlertList', () => {
     }
   });
 
+  it('groups the effects by scope and shares a visible explanation for unavailable actions', () => {
+    const { el } = render(page([alert(), alert({ id: 6 })]));
+    const notes = new Set<string>();
+    for (const card of el.querySelectorAll<HTMLElement>('.alert')) {
+      const field = (label: string) => button(card, label).closest('fieldset')!;
+      expect(field('Restrict').querySelector('legend')!.textContent).toContain(
+        'Set trust and resolve',
+      );
+      expect(field('Resolve').querySelector('legend')!.textContent).toContain('Alert only');
+      const trustId = button(card, 'Trust').getAttribute('aria-describedby');
+      expect(card.querySelector('#' + trustId)!.textContent).toContain(
+        'Network access stays unchanged',
+      );
+      const details = card.querySelector('details')!;
+      details.querySelector('summary')!.click();
+      expect(details.open).toBe(true);
+      const note = button(card, 'Block').getAttribute('aria-describedby')!;
+      expect(button(card, 'Quarantine').getAttribute('aria-describedby')).toBe(note);
+      expect(details.querySelector('#' + note)!.textContent).toContain('gateway or router');
+      expect(details.querySelectorAll('.hint')).toHaveLength(1);
+      notes.add(note);
+    }
+    expect(notes.size).toBe(2);
+  });
+
+  it('respects disabled classifications and never presents unsupported actions as executable', () => {
+    const { el } = render(
+      page([
+        alert({
+          payload: {
+            suggested_actions: [
+              { action: 'trust', label: 'Trust', available: false, reason: 'Read-only device' },
+              { action: 'block', label: 'Block', available: true },
+            ],
+          },
+        }),
+      ]),
+    );
+    expect(button(el, 'Trust').disabled).toBe(true);
+    expect(button(el, 'Block').disabled).toBe(true);
+    expect(el.querySelector('details')!.textContent).toContain('Read-only device');
+    expect(el.querySelector('details')!.textContent).toContain('unavailable in this dashboard');
+    expect(button(el, 'Resolve').disabled).toBe(false);
+  });
+
   it('does nothing when a disabled action is triggered', () => {
     const r = render();
 
@@ -242,6 +287,27 @@ describe('AlertList', () => {
       expect(buttons(r.el).some((b) => b.textContent?.trim() === 'Resolve')).toBe(true);
     });
 
+    it('reloads when the acknowledged alert is already resolved at readback', () => {
+      const r = render();
+      button(r.el, 'Acknowledge').click();
+      r.http.expectOne('/api/alerts/5/acknowledge').flush(alert({ status: 'resolved' }));
+      flushReload(r, []);
+      expect(r.el.querySelector('.alert')).toBeNull();
+      expect(r.el.querySelector('[role=alert]')).toBeNull();
+      expect(r.el.textContent).toContain('No active alerts');
+    });
+
+    it('does not accept an acknowledged alert as proof of resolution', () => {
+      const r = render();
+      button(r.el, 'Resolve').click();
+      r.http.expectOne('/api/alerts/5/resolve').flush(alert({ status: 'acknowledged' }));
+      r.fixture.detectChanges();
+      expect(r.el.querySelector('[role=alert]')!.textContent).toContain(
+        'Unexpected alert response',
+      );
+      expect(button(r.el, 'Resolve').disabled).toBe(false);
+    });
+
     it('resolves an alert, which then leaves the active list', () => {
       const r = render();
 
@@ -260,7 +326,7 @@ describe('AlertList', () => {
       const patch = r.http.expectOne('/api/devices/12');
       expect(patch.request.method).toBe('PATCH');
       expect(patch.request.body).toEqual({ trust_level: 'trusted' });
-      patch.flush({});
+      patch.flush(device({ id: 12, trust_level: 'trusted' }));
       r.http.expectOne('/api/alerts/5/resolve').flush(alert({ status: 'resolved' }));
       flushReload(r, []);
 
@@ -274,8 +340,9 @@ describe('AlertList', () => {
 
       const patch = r.http.expectOne('/api/devices/12');
       expect(patch.request.body).toEqual({ trust_level: 'restricted' });
-      patch.flush({});
-      r.http.expectOne('/api/alerts/5/resolve');
+      patch.flush(device({ id: 12, trust_level: 'restricted' }));
+      r.http.expectOne('/api/alerts/5/resolve').flush(alert({ status: 'resolved' }));
+      flushReload(r, []);
     });
 
     it('keeps the alert open and says why when classifying the device fails', () => {
@@ -292,6 +359,80 @@ describe('AlertList', () => {
       expect(button(r.el, 'Trust').disabled).toBe(false);
     });
 
+    it('shows the saved level, even when a resolution-only retry also fails', () => {
+      const r = render();
+      button(r.el, 'Restrict').click();
+      r.http.expectOne('/api/devices/12').flush(device({ id: 12, trust_level: 'restricted' }));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        r.http
+          .expectOne('/api/alerts/5/resolve')
+          .flush(null, { status: 503, statusText: 'Unavailable' });
+        r.fixture.detectChanges();
+        const feedback = r.el.querySelector('[role=alert]')!.textContent;
+        expect(feedback).toContain('Trust level saved as restricted');
+        expect(feedback).toContain('Resolution was not confirmed');
+        expect(feedback).toContain('Resolve');
+        button(r.el, 'Resolve').click();
+        r.http.expectNone('/api/devices/12');
+      }
+      r.http.expectOne('/api/alerts/5/resolve').flush(alert({ status: 'resolved' }));
+      flushReload(r, []);
+      expect(r.el.querySelector('[role=alert]')).toBeNull();
+    });
+
+    it('retains the saved trust level if the server responds with a different alert', () => {
+      const r = render();
+      button(r.el, 'Trust').click();
+      r.http.expectOne('/api/devices/12').flush(device({ id: 12, trust_level: 'trusted' }));
+      r.http.expectOne('/api/alerts/5/resolve').flush(alert({ id: 99, status: 'resolved' }));
+      r.fixture.detectChanges();
+      const feedback = r.el.querySelector('[role=alert]')!.textContent;
+      expect(feedback).toContain('Trust level saved as trusted');
+      expect(feedback).toContain('Unexpected alert response');
+      expect(button(r.el, 'Resolve').disabled).toBe(false);
+    });
+
+    it('does not request resolution if the returned device or trust level differs', () => {
+      const r = render();
+      for (const response of [
+        device({ id: 13, trust_level: 'trusted' }),
+        device({ id: 12, trust_level: 'normal' }),
+      ]) {
+        button(r.el, 'Trust').click();
+        r.http.expectOne('/api/devices/12').flush(response);
+        r.fixture.detectChanges();
+        expect(r.el.querySelector('[role=alert]')!.textContent).toContain(
+          'Trust update unconfirmed',
+        );
+        r.http.expectNone('/api/alerts/5/resolve');
+      }
+    });
+
+    it('reports the confirmed step when either write times out, without retrying automatically', async () => {
+      vi.useFakeTimers();
+      const r = render();
+      button(r.el, 'Trust').click();
+      const update = r.http.expectOne('/api/devices/12');
+      await vi.advanceTimersByTimeAsync(10_000);
+      r.fixture.detectChanges();
+      expect(update.cancelled).toBe(true);
+      expect(r.el.querySelector('[role=alert]')!.textContent).toContain(
+        'No resolution was requested',
+      );
+      r.http.expectNone('/api/alerts/5/resolve');
+
+      button(r.el, 'Trust').click();
+      r.http.expectOne('/api/devices/12').flush(device({ id: 12, trust_level: 'trusted' }));
+      const resolution = r.http.expectOne('/api/alerts/5/resolve');
+      await vi.advanceTimersByTimeAsync(10_000);
+      r.fixture.detectChanges();
+      expect(resolution.cancelled).toBe(true);
+      expect(r.el.querySelector('[role=alert]')!.textContent).toContain(
+        'Trust level saved as trusted',
+      );
+      expect(button(r.el, 'Resolve').disabled).toBe(false);
+    });
+
     it('disables the buttons of an alert while its request is running', () => {
       const r = render();
 
@@ -299,7 +440,8 @@ describe('AlertList', () => {
       r.fixture.detectChanges();
 
       expect(buttons(r.el).every((b) => b.disabled)).toBe(true);
-      r.http.expectOne('/api/alerts/5/resolve');
+      r.http.expectOne('/api/alerts/5/resolve').flush(alert({ status: 'resolved' }));
+      flushReload(r, []);
     });
   });
 
@@ -525,8 +667,11 @@ describe('AlertList', () => {
 
     expect(el.querySelector('h2 a')).toBeNull();
     expect(el.querySelector('.meta')!.textContent).toContain('00:80:77:aa:bb:01');
-    // Trust needs a device to act on, so clicking it sends nothing
-    // (http.verify() in afterEach fails on any unexpected request).
+    expect(button(el, 'Trust').disabled).toBe(true);
+    expect(button(el, 'Restrict').disabled).toBe(true);
+    expect(el.querySelector('details')!.textContent).toContain('no longer in the inventory');
+    expect(button(el, 'Acknowledge').disabled).toBe(false);
+    expect(button(el, 'Resolve').disabled).toBe(false);
     button(el, 'Trust').click();
   });
 });

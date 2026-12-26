@@ -16,19 +16,20 @@ import { Observable, Subscription, TimeoutError, switchMap, timeout } from 'rxjs
 
 import { describeApiError } from '../../core/api-error';
 import { ALERT_POLL_MS, AlertsService } from '../../core/alerts.service';
-import { Alert, AlertView, SuggestedAction } from '../../core/alerts.models';
+import { Alert, AlertView } from '../../core/alerts.models';
 import { DevicesService } from '../../core/devices.service';
-import { TrustLevel } from '../../core/device.models';
 import { poll } from '../../core/poll';
 import { TimeAgoPipe } from '../../shared/time-ago.pipe';
+import { AlertAction, AlertActions, AlertTrustLevel } from './alert-actions';
+
+const REQUEST_TIMEOUT_MS = 10_000;
 
 type ListRead = 'load' | 'poll' | 'refresh' | 'older';
 
-/** Actions that only classify the device; the rest need enforcement. */
-const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> = {
-  trust: 'trusted',
-  restrict: 'restricted',
-};
+interface ActionFailure {
+  detail: string;
+  saved?: AlertTrustLevel;
+}
 
 /**
  * Alerts, active or resolved, with what can be done about each: acknowledge,
@@ -36,7 +37,7 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
  */
 @Component({
   selector: 'app-alert-list',
-  imports: [DatePipe, RouterLink, TimeAgoPipe],
+  imports: [AlertActions, DatePipe, RouterLink, TimeAgoPipe],
   template: `
     <section class="page">
       <header class="page-head">
@@ -154,40 +155,20 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
               </p>
 
               @if (alert.status !== 'resolved') {
-                <div class="actions">
-                  @for (action of actions(alert); track action.action) {
-                    <button
-                      type="button"
-                      class="secondary"
-                      [disabled]="!action.available || busy(alert.id)"
-                      [title]="action.available ? (action.effect ?? '') : (action.reason ?? '')"
-                      (click)="apply(alert, action)"
-                    >
-                      {{ action.label }}
-                    </button>
-                  }
-                  <span class="spacer"></span>
-                  @if (alert.status === 'open') {
-                    <button
-                      type="button"
-                      class="secondary"
-                      [disabled]="busy(alert.id)"
-                      (click)="acknowledge(alert)"
-                    >
-                      Acknowledge
-                    </button>
-                  }
-                  <button
-                    type="button"
-                    class="secondary"
-                    [disabled]="busy(alert.id)"
-                    (click)="resolve(alert)"
-                  >
-                    Resolve
-                  </button>
-                </div>
-                @if (failure(alert.id); as message) {
-                  <p class="error" role="alert">{{ message }}</p>
+                <app-alert-actions
+                  [alert]="alert"
+                  [busy]="busy(alert.id)"
+                  (chooseAction)="act(alert, $event)"
+                />
+                @if (failures()[alert.id]; as failure) {
+                  <div class="error" [class.partial]="failure.saved" role="alert">
+                    @if (failure.saved) {
+                      <strong class="saved">Trust level saved as {{ failure.saved }}.</strong>
+                      Resolution was not confirmed. Use <strong>Resolve</strong> to retry only that
+                      step.
+                    }
+                    {{ failure.detail }}
+                  </div>
                 }
               }
             </li>
@@ -324,22 +305,20 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
       font-size: 0.875rem;
       overflow-wrap: anywhere;
     }
-    .actions {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 0.5rem;
+    .error {
+      margin-top: 0.6rem;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
     }
-    .actions button {
-      margin: 0;
-      padding: 0.4rem 0.8rem;
+    .partial {
+      border-left: 3px solid var(--warn);
+      padding-left: 0.75rem;
+      color: var(--text);
+      font-size: 0.875rem;
     }
-    .actions button:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
-    .spacer {
-      flex: 1;
+    .saved {
+      display: block;
+      color: var(--warn);
     }
     .pill.sev-warning,
     .pill.st-open {
@@ -358,8 +337,7 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
       margin-top: 1rem;
     }
     @media (max-width: 580px) {
-      .views,
-      .actions {
+      .views {
         display: grid;
         width: 100%;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -367,12 +345,6 @@ const TRUST_FOR_ACTION: Partial<Record<SuggestedAction['action'], TrustLevel>> =
       button {
         min-height: 44px;
         overflow-wrap: anywhere;
-      }
-      .actions button {
-        padding-inline: 0.25rem;
-      }
-      .spacer {
-        display: none;
       }
       .alert {
         padding: 0.9rem;
@@ -411,7 +383,7 @@ export class AlertList {
   private readonly headings = viewChildren<ElementRef<HTMLHeadingElement>>('heading');
   private currentRead?: Subscription;
   private readonly working = signal<ReadonlySet<number>>(new Set());
-  private readonly failures = signal<Readonly<Record<number, string>>>({});
+  protected readonly failures = signal<Readonly<Record<number, ActionFailure>>>({});
 
   protected readonly baseline = computed(() => this.api.status()?.baseline ?? null);
   protected readonly activeCount = computed(() => {
@@ -471,7 +443,7 @@ export class AlertList {
     const older = kind === 'older';
     this.currentRead = this.api
       .list(this.view(), older ? this.nextBefore() : null)
-      .pipe(timeout(10_000), takeUntilDestroyed(this.destroyRef))
+      .pipe(timeout(REQUEST_TIMEOUT_MS), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (page) => {
           if (older) {
@@ -517,48 +489,65 @@ export class AlertList {
     return this.working().has(id);
   }
 
-  protected failure(id: number): string | null {
-    return this.failures()[id] ?? null;
-  }
+  protected act(alert: Alert, action: AlertAction): void {
+    if (this.busy(alert.id) || alert.status === 'resolved') return;
 
-  protected actions(alert: Alert): SuggestedAction[] {
-    return alert.payload.suggested_actions ?? [];
-  }
+    // Updating trust and resolving are separate writes. Remember which one
+    // succeeded, including across retries that only attempt resolution.
+    let saved: AlertTrustLevel | undefined;
+    let request: Observable<Alert>;
+    const resolve = () => this.api.resolve(alert.id).pipe(timeout(REQUEST_TIMEOUT_MS));
+    if (action === 'acknowledge') {
+      request = this.api.acknowledge(alert.id).pipe(timeout(REQUEST_TIMEOUT_MS));
+    } else if (action === 'resolve') {
+      saved = this.failures()[alert.id]?.saved;
+      request = resolve();
+    } else {
+      if (!alert.device) return;
+      const deviceId = alert.device.id;
+      request = this.devices.update(deviceId, { trust_level: action }).pipe(
+        timeout(REQUEST_TIMEOUT_MS),
+        switchMap((device) => {
+          // The API reads the device again after committing the change.
+          if (device?.id !== deviceId || device.trust_level !== action) {
+            throw new Error('Unconfirmed device update');
+          }
+          saved = action;
+          return resolve();
+        }),
+      );
+    }
 
-  protected acknowledge(alert: Alert): void {
-    this.run(alert, this.api.acknowledge(alert.id));
-  }
-
-  protected resolve(alert: Alert): void {
-    this.run(alert, this.api.resolve(alert.id));
-  }
-
-  /** Trust and Restrict classify the device, then close the alert. */
-  protected apply(alert: Alert, action: SuggestedAction): void {
-    const trust = TRUST_FOR_ACTION[action.action];
-    if (!trust || !alert.device || !action.available) return;
-    this.run(
-      alert,
-      this.devices
-        .update(alert.device.id, { trust_level: trust })
-        .pipe(switchMap(() => this.api.resolve(alert.id))),
-    );
-  }
-
-  private run(alert: Alert, request: Observable<Alert>): void {
     this.working.update((set) => new Set(set).add(alert.id));
     this.failures.update((all) =>
       Object.fromEntries(Object.entries(all).filter(([id]) => Number(id) !== alert.id)),
     );
     request.subscribe({
-      next: () => {
+      next: (updated) => {
         this.finish(alert.id);
+        // The API reads back after commit. Another session may already
+        // have resolved the same alert by the time acknowledgement returns.
+        const confirmed =
+          updated?.status === 'resolved' ||
+          (action === 'acknowledge' && updated?.status === 'acknowledged');
+        if (updated?.id !== alert.id || !confirmed) {
+          const detail = 'Unexpected alert response. Refresh the list to check its status.';
+          this.failures.update((all) => ({ ...all, [alert.id]: { detail, saved } }));
+          return;
+        }
         if (!this.destroyRef.destroyed) this.reload();
         this.api.loadStatus().subscribe({ error: () => undefined });
       },
       error: (error: unknown) => {
         this.finish(alert.id);
-        this.failures.update((all) => ({ ...all, [alert.id]: describeApiError(error) }));
+        let detail =
+          error instanceof TimeoutError ? 'The request timed out.' : describeApiError(error);
+        if (!saved && (action === 'trusted' || action === 'restricted')) {
+          detail =
+            'Trust update unconfirmed. Check the device before retrying. No resolution was requested. ' +
+            detail;
+        }
+        this.failures.update((all) => ({ ...all, [alert.id]: { detail, saved } }));
       },
     });
   }
