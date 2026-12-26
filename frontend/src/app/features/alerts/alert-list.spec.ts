@@ -78,14 +78,17 @@ interface Rendered {
 describe('AlertList', () => {
   let http: HttpTestingController;
 
-  beforeEach(() => {
+  function setup(pollMs = 0): void {
     TestBed.configureTestingModule({
-      providers: [...providePageTesting(), { provide: ALERT_POLL_MS, useValue: 0 }],
+      providers: [...providePageTesting(), { provide: ALERT_POLL_MS, useValue: pollMs }],
     });
     http = TestBed.inject(HttpTestingController);
-  });
+  }
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    vi.useRealTimers();
+    http.verify();
+  });
 
   const list = (view: string, before?: number) =>
     http.expectOne(
@@ -98,7 +101,9 @@ describe('AlertList', () => {
   function render(
     first: AlertPage | 'error' = page([alert()]),
     baseline: AlertsStatus = status(),
+    pollMs = 0,
   ): Rendered {
+    setup(pollMs);
     const fixture = TestBed.createComponent(AlertList);
     fixture.detectChanges();
 
@@ -128,6 +133,7 @@ describe('AlertList', () => {
   }
 
   it('shows a loading state until the alerts arrive', () => {
+    setup();
     const fixture = TestBed.createComponent(AlertList);
     fixture.detectChanges();
 
@@ -323,12 +329,188 @@ describe('AlertList', () => {
     it('loads older alerts on request', () => {
       const r = render(page([alert({ id: 9 })], 9));
 
-      r.el.querySelector<HTMLButtonElement>('button.more')!.click();
+      const more = r.el.querySelector<HTMLButtonElement>('button.more')!;
+      more.focus();
+      more.click();
       list('active', 9).flush(page([alert({ id: 4 })]));
       r.fixture.detectChanges();
 
+      expect(document.activeElement).toBe(r.el.querySelectorAll('.alert h2')[1]);
       expect(r.el.querySelectorAll('.alert')).toHaveLength(2);
       expect(r.el.querySelector('button.more')).toBeNull();
+    });
+
+    it('cancels the older active page before showing resolved alerts', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      r.el.querySelector<HTMLButtonElement>('.more')!.click();
+      const older = list('active', 9);
+      r.el.querySelectorAll<HTMLButtonElement>('.view')[1].click();
+      expect(older.cancelled).toBe(true);
+      list('resolved').flush(page([alert({ id: 4, status: 'resolved' })], 4));
+      r.fixture.detectChanges();
+
+      const more = r.el.querySelector<HTMLButtonElement>('.more')!;
+      expect(more.getAttribute('aria-disabled')).toBe('false');
+      more.click();
+      list('resolved', 4).flush(page([alert({ id: 2, status: 'resolved' })]));
+      r.fixture.detectChanges();
+      expect(r.el.querySelectorAll('.alert.resolved')).toHaveLength(2);
+      expect(buttons(r.el)).toHaveLength(0);
+    });
+
+    it('drops obsolete reads even when switching straight back to the same view', () => {
+      const r = render();
+      const [active, resolved] = r.el.querySelectorAll<HTMLButtonElement>('.view');
+      resolved.click();
+      const first = list('resolved');
+      active.click();
+      const second = list('active');
+      resolved.click();
+      const last = list('resolved');
+      expect(first.cancelled).toBe(true);
+      expect(second.cancelled).toBe(true);
+      r.fixture.destroy();
+      expect(last.cancelled).toBe(true);
+    });
+
+    it('keeps the cursor after a failed older page and clears its warning on retry', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      const more = r.el.querySelector<HTMLButtonElement>('.more')!;
+      more.click();
+      list('active', 9).flush(null, { status: 503, statusText: 'Unavailable' });
+      r.fixture.detectChanges();
+      expect(r.el.querySelector('[role=alert]')!.textContent).toContain('older alerts');
+      expect(r.el.querySelectorAll('.alert')).toHaveLength(1);
+      more.click();
+      list('active', 9).flush(page([alert({ id: 4 })]));
+      r.fixture.detectChanges();
+      expect(r.el.querySelector('[role=alert]')).toBeNull();
+      expect(r.el.querySelectorAll('.alert')).toHaveLength(2);
+    });
+
+    it('gives paging priority over an in-flight poll until the latest page succeeds', async () => {
+      vi.useFakeTimers();
+      const r = render(page([alert({ id: 9 })], 9), status(), 1000);
+      await vi.advanceTimersByTimeAsync(1000);
+      const poll = list('active');
+      r.el.querySelector<HTMLButtonElement>('.more')!.click();
+      expect(poll.cancelled).toBe(true);
+      list('active', 9).flush(page([alert({ id: 4 })]));
+      r.fixture.detectChanges();
+      const refresh = r.el.querySelector<HTMLButtonElement>('.refresh')!;
+      expect(refresh.textContent).toContain('Show latest');
+      expect(r.el.textContent).toContain('Auto-refresh paused');
+      await vi.advanceTimersByTimeAsync(2000);
+      r.http.expectNone((req) => req.url === '/api/alerts');
+
+      refresh.click();
+      list('active').flush(null, { status: 503, statusText: 'Unavailable' });
+      r.fixture.detectChanges();
+      expect(r.el.querySelectorAll('.alert')).toHaveLength(2);
+      expect(r.el.querySelector('[role=alert]')!.textContent).toContain('Could not refresh');
+      expect(refresh.textContent).toContain('Show latest');
+      await vi.advanceTimersByTimeAsync(1000);
+      r.http.expectNone((req) => req.url === '/api/alerts');
+
+      refresh.click();
+      list('active').flush(page([alert({ id: 11 })]));
+      r.fixture.detectChanges();
+      expect(r.el.querySelectorAll('.alert')).toHaveLength(1);
+      expect(r.el.querySelector('[role=alert]')).toBeNull();
+      expect(r.el.textContent).not.toContain('Auto-refresh paused');
+      await vi.advanceTimersByTimeAsync(1000);
+      list('active').flush(page([]));
+    });
+
+    it('hides an empty all-clear when Refresh fails and recovers on retry', () => {
+      const r = render(page([]));
+      r.el.querySelector<HTMLButtonElement>('.refresh')!.click();
+      list('active').flush(null, { status: 503, statusText: 'Unavailable' });
+      r.fixture.detectChanges();
+      expect(r.el.textContent).not.toContain('No active alerts');
+      expect(r.el.querySelector('[role=alert]')).not.toBeNull();
+      r.el.querySelector<HTMLButtonElement>('.refresh')!.click();
+      list('active').flush(page([]));
+      r.fixture.detectChanges();
+      expect(r.el.textContent).toContain('No active alerts');
+      expect(r.el.querySelector('[role=alert]')).toBeNull();
+    });
+
+    it('keeps focus on a different control and ignores duplicate page requests', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      const more = r.el.querySelector<HTMLButtonElement>('.more')!;
+      const refresh = r.el.querySelector<HTMLButtonElement>('.refresh')!;
+      more.focus();
+      more.click();
+      r.fixture.detectChanges();
+      expect(more.getAttribute('aria-disabled')).toBe('true');
+      more.click();
+      refresh.focus();
+      refresh.click();
+      list('active', 9).flush(page([alert({ id: 4 })]));
+      r.fixture.detectChanges();
+      expect(document.activeElement).toBe(refresh);
+    });
+
+    it('does not take focus back if the user moved after the response but before rendering', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      const more = r.el.querySelector<HTMLButtonElement>('.more')!;
+      const refresh = r.el.querySelector<HTMLButtonElement>('.refresh')!;
+      more.focus();
+      more.click();
+      list('active', 9).flush(page([alert({ id: 4 })]));
+      refresh.focus();
+      r.fixture.detectChanges();
+      expect(document.activeElement).toBe(refresh);
+    });
+
+    it('does not let a pending refresh supersede a successful action', () => {
+      const r = render();
+      r.el.querySelector<HTMLButtonElement>('.refresh')!.click();
+      const refresh = list('active');
+      button(r.el, 'Resolve').click();
+      r.http.expectOne('/api/alerts/5/resolve').flush(alert({ status: 'resolved' }));
+      expect(refresh.cancelled).toBe(true);
+      flushReload(r, []);
+      expect(r.el.textContent).toContain('No active alerts');
+    });
+
+    it('expires a stalled poll and checks for new alerts again at the next interval', async () => {
+      vi.useFakeTimers();
+      const r = render(page([]), status(), 15_000);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const pending = list('active');
+      await vi.advanceTimersByTimeAsync(10_000);
+      r.fixture.detectChanges();
+      expect(pending.cancelled).toBe(true);
+      expect(r.el.querySelector('[role=alert]')!.textContent).toContain('timed out');
+      expect(r.el.textContent).not.toContain('No active alerts');
+      await vi.advanceTimersByTimeAsync(5_000);
+      list('active').flush(page([alert()]));
+      r.fixture.detectChanges();
+      expect(r.el.querySelector('[role=alert]')).toBeNull();
+      expect(r.el.querySelectorAll('.alert')).toHaveLength(1);
+    });
+
+    it('unlocks Show latest after a timeout without discarding history', async () => {
+      vi.useFakeTimers();
+      const r = render(page([alert({ id: 9 })], 9));
+      r.el.querySelector<HTMLButtonElement>('.more')!.click();
+      list('active', 9).flush(page([alert({ id: 4 })]));
+      r.fixture.detectChanges();
+      const refresh = r.el.querySelector<HTMLButtonElement>('.refresh')!;
+      refresh.click();
+      const pending = list('active');
+      await vi.advanceTimersByTimeAsync(10_000);
+      r.fixture.detectChanges();
+      expect(pending.cancelled).toBe(true);
+      expect(r.el.querySelectorAll('.alert')).toHaveLength(2);
+      expect(refresh.getAttribute('aria-disabled')).toBe('false');
+      expect(refresh.textContent).toContain('Show latest');
+      refresh.click();
+      list('active').flush(page([alert()]));
+      r.fixture.detectChanges();
+      expect(r.el.querySelectorAll('.alert')).toHaveLength(1);
     });
 
     it('does not offer more when there is nothing older', () => {
