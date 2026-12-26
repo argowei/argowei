@@ -1,6 +1,8 @@
 //! Settings from environment variables. The defaults are in
 //! [`Settings::from_env`]; `.env.example` shows the common ones.
 
+use argowei_core::risk::Weights;
+
 /// Application settings.
 ///
 /// Values are read from environment variables (see .env.example), falling
@@ -47,6 +49,8 @@ pub struct Settings {
     pub baseline_window_secs: u64,
     /// Opt in to summaries. The URL itself is a service credential.
     pub webhook_enabled: bool,
+    /// Review priorities only. No weight grants or denies access.
+    pub risk_weights: Weights,
 
     /// The nmap binary for port scans (a name on `PATH` or a full path).
     pub nmap_path: String,
@@ -61,6 +65,7 @@ pub struct Settings {
 
 impl Settings {
     pub fn from_env() -> Self {
+        let weights = std::env::var_os("ARGOWEI_RISK_WEIGHTS").unwrap_or_default();
         Self {
             bind_address: env_or("ARGOWEI_BIND_ADDRESS", "0.0.0.0:8000")
                 .parse()
@@ -103,6 +108,9 @@ impl Settings {
             offline_after_secs: bounded("ARGOWEI_OFFLINE_AFTER_SECS", 900, 0, 604_800),
             baseline_window_secs: bounded("ARGOWEI_BASELINE_WINDOW_SECS", 0, 0, 2_592_000),
             webhook_enabled: matches!(env_or("ARGOWEI_WEBHOOK_ENABLED", "").as_str(), "1" | "true"),
+            risk_weights: weights.to_str().and_then(parse_risk_weights).expect(
+                "ARGOWEI_RISK_WEIGHTS must be a JSON object with unique known keys and integer values from 0 to 255",
+            ),
 
             nmap_path: Some(env_or("ARGOWEI_NMAP_PATH", "nmap"))
                 .map(|path| path.trim().to_owned())
@@ -173,6 +181,19 @@ fn parse_dns_server(value: &str) -> Result<Option<std::net::SocketAddr>, String>
         .map_err(|_| format!("\"{value}\" is not an IPv4 address (optionally with :port)"))
 }
 
+fn parse_risk_weights(value: &str) -> Option<Weights> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Some(Weights::default());
+    }
+    // Serde also accepts positional arrays for structs. Require named keys
+    // and deserialize directly so duplicate keys cannot silently win.
+    if !value.starts_with('{') {
+        return None;
+    }
+    serde_json::from_str(value).ok()
+}
+
 fn bounded(key: &str, default: u64, min: u64, max: u64) -> u64 {
     let value: u64 = env_or(key, &default.to_string())
         .parse()
@@ -191,6 +212,40 @@ fn env_or(key: &str, default: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn risk_weights_inherit_defaults_and_distinguish_zero_from_omission() {
+        for value in ["", "  ", "{}"] {
+            assert_eq!(parse_risk_weights(value), Some(Weights::default()));
+        }
+        assert_eq!(
+            parse_risk_weights(r#" {"unknown_vendor":0,"new_open_port":255} "#),
+            Some(Weights {
+                unknown_vendor: 0,
+                new_open_port: 255,
+                ..Weights::default()
+            })
+        );
+    }
+
+    #[test]
+    fn malformed_or_ambiguous_weight_overrides_are_rejected_as_a_whole() {
+        for value in [
+            "null",
+            "[20,15,20,20]",
+            "{",
+            r#"{"unknown_device":10,"new_open_ports":50}"#,
+            r#"{"new_open_port":1,"new_open_port":2}"#,
+            r#"{"trusted_discount":-1}"#,
+            r#"{"unknown_device":256}"#,
+            r#"{"unknown_vendor":1.5}"#,
+            r#"{"new_open_port":"20"}"#,
+            r#"{"new_open_port":null}"#,
+            r#"{"trusted_discount":true}"#,
+        ] {
+            assert_eq!(parse_risk_weights(value), None, "{value}");
+        }
+    }
 
     #[test]
     fn name_sources_are_parsed_in_order_without_duplicates() {

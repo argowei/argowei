@@ -59,6 +59,37 @@ describe('DeviceRiskPanel', () => {
     expect(el.textContent).toContain('Latest #8');
     expect(el.textContent).toContain('Previous #6');
     expect(el.textContent).toContain('2 Feb 2026, 12:00:05 UTC');
+    expect(el.querySelector('details')).toBeNull();
+  });
+
+  it('distinguishes configured weights from contributions and drops old settings on refresh', () => {
+    const { fixture, el, load, button } = render();
+    load().flush({
+      ...snapshot,
+      weights: { unknown_device: 90, unknown_vendor: 0, new_open_port: 120, trusted_discount: 45 },
+      contributions: [
+        { signal: 'new_open_port', points: 120 },
+        { signal: 'manually_trusted', points: -45 },
+      ],
+      score: 75,
+    } satisfies DeviceRisk);
+    fixture.detectChanges();
+    expect(el.querySelector('.score strong')?.textContent).toBe('75');
+    expect(el.querySelector('summary')?.textContent).toContain('1 disabled');
+    el.querySelector('summary')!.click();
+    expect(Array.from(el.querySelectorAll('details dd'), (cell) => cell.textContent)).toEqual([
+      '+90',
+      'Off',
+      '+120',
+      '-45',
+    ]);
+    expect(el.querySelector('.signals')!.textContent).not.toContain('+90');
+    button.click();
+    fixture.detectChanges();
+    load().flush(snapshot);
+    fixture.detectChanges();
+    expect(el.querySelector('details')).toBeNull();
+    expect(el.querySelector('.score strong')?.textContent).toBe('0');
   });
 
   it('withdraws expired evidence on the server interval, including time in flight', () => {

@@ -1,10 +1,20 @@
 import type { TrustLevel } from './device.models';
 
+/** Configured magnitudes. Only the trusted discount is subtracted. */
+export interface RiskWeights {
+  unknown_device: number;
+  unknown_vendor: number;
+  new_open_port: number;
+  trusted_discount: number;
+}
+
 /** One server evaluation. Signed contributions precede the 0–100 limit. */
 export interface DeviceRisk {
   device_id: number;
   evaluated_at: string;
   trust_level: TrustLevel;
+  /** Older API versions omit the policy. Never guess its values. */
+  weights?: RiskWeights;
   score: number;
   contributions: {
     signal: 'unknown_device' | 'unknown_vendor' | 'new_open_port' | 'manually_trusted';
