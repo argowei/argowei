@@ -25,8 +25,18 @@ npm start
 
 The dashboard lists devices at `/devices` (search, filter by status, trust and
 group, sortable columns, refreshed every 10 seconds) and shows a device's
-profile at `/devices/<id>`, where label, notes, group and trust level can be
-edited. Frontend tests run with Vitest:
+profile at `/devices/<id>`. The editor tracks changes to the label, notes, group,
+device type and trust level. Switching to **Scans** keeps the draft in memory.
+Leaving the profile while signed in asks whether to keep editing or discard the
+changes. A pending save delays navigation until it succeeds. If the save fails,
+the editor stays open with the draft.
+
+The dashboard requests the browser's standard reload or close warning while
+edits are pending. Browsers can suppress this warning, especially on mobile.
+Sign-out and session expiry clear the editor without a prompt. Argowei does
+not store drafts in browser storage or send them to the server before **Save**.
+
+Frontend tests run with Vitest:
 
 ```bash
 cd frontend

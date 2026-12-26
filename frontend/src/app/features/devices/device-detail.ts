@@ -1,9 +1,19 @@
-import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { forkJoin } from 'rxjs';
+import { Observable, Subject, forkJoin, take, takeUntil } from 'rxjs';
 
 import { describeApiError } from '../../core/api-error';
+import { AuthService } from '../../core/auth.service';
 import { DevicesService } from '../../core/devices.service';
 import {
   DEVICE_TYPES,
@@ -19,9 +29,18 @@ import { Group } from '../../core/group.models';
 import { StatusIndicator } from '../../shared/status-indicator';
 import { TimeAgoPipe } from '../../shared/time-ago.pipe';
 import { AddressTable } from './address-table';
+import { DeviceChanges } from './device-changes';
 import { DeviceScans } from './device-scans';
 import { NameSources } from './name-sources';
 import { TypeEvidence } from './type-evidence';
+
+const FIELD_NAMES: Record<keyof DevicePatch, string> = {
+  label: 'Label',
+  group_id: 'Group',
+  type_override: 'Device type',
+  trust_level: 'Trust level',
+  notes: 'Notes',
+};
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -44,6 +63,7 @@ type Tab = (typeof TABS)[number]['id'];
     TypeEvidence,
     AddressTable,
     NameSources,
+    DeviceChanges,
     DeviceScans,
   ],
   template: `
@@ -61,6 +81,7 @@ type Tab = (typeof TABS)[number]['id'];
         <header class="head">
           <h1>{{ d.display_name }}</h1>
           <app-status-indicator [online]="d.is_online" />
+          <app-device-changes [fields]="changedFields()" [saving]="saving()" />
         </header>
 
         <div class="tabs" role="tablist" aria-label="Device sections">
@@ -101,6 +122,7 @@ type Tab = (typeof TABS)[number]['id'];
                 maxlength="64"
                 autocomplete="off"
                 [placeholder]="d.name"
+                [disabled]="saving()"
                 [ngModel]="form().label"
                 (ngModelChange)="patchForm({ label: $event })"
               />
@@ -112,6 +134,7 @@ type Tab = (typeof TABS)[number]['id'];
               <select
                 id="group"
                 name="group"
+                [disabled]="saving()"
                 [ngModel]="form().group"
                 (ngModelChange)="patchForm({ group: $event })"
               >
@@ -124,6 +147,7 @@ type Tab = (typeof TABS)[number]['id'];
               <select
                 id="type"
                 name="type"
+                [disabled]="saving()"
                 [ngModel]="form().type"
                 (ngModelChange)="patchForm({ type: $event })"
               >
@@ -141,6 +165,7 @@ type Tab = (typeof TABS)[number]['id'];
               <select
                 id="trust"
                 name="trust"
+                [disabled]="saving()"
                 [ngModel]="form().trust"
                 (ngModelChange)="patchForm({ trust: $event })"
               >
@@ -155,6 +180,7 @@ type Tab = (typeof TABS)[number]['id'];
                 name="notes"
                 rows="5"
                 maxlength="2000"
+                [disabled]="saving()"
                 [ngModel]="form().notes"
                 (ngModelChange)="patchForm({ notes: $event })"
               ></textarea>
@@ -244,6 +270,9 @@ type Tab = (typeof TABS)[number]['id'];
       align-items: baseline;
       gap: 1rem;
       flex-wrap: wrap;
+    }
+    app-device-changes {
+      display: contents;
     }
     .head h1 {
       margin: 0;
@@ -355,6 +384,10 @@ type Tab = (typeof TABS)[number]['id'];
 })
 export class DeviceDetail {
   private readonly api = inject(DevicesService);
+  private readonly auth = inject(AuthService);
+  private readonly editPrompt = viewChild(DeviceChanges);
+  private readonly endEdit = new Subject<void>();
+  private readonly saveResult = new Subject<boolean>();
 
   /** The `:id` route parameter (bound through `withComponentInputBinding`). */
   readonly id = input.required<string>();
@@ -400,17 +433,42 @@ export class DeviceDetail {
     const device = this.device();
     return device ? diff(device, this.form()) : {};
   });
-  protected readonly dirty = computed(() => Object.keys(this.changes()).length > 0);
+  protected readonly changedFields = computed(() =>
+    (Object.keys(this.changes()) as (keyof DevicePatch)[]).map((field) => FIELD_NAMES[field]),
+  );
+  protected readonly dirty = computed(() => this.changedFields().length > 0);
 
   constructor() {
     // Also runs again when the route changes from one device to another.
-    effect(() => {
+    effect((onCleanup) => {
       const id = Number(this.id());
+      onCleanup(() => this.endEdit.next());
       untracked(() => this.load(id));
+    });
+
+    effect((onCleanup) => {
+      if (!this.dirty() || this.auth.session()?.kind !== 'authenticated') return;
+      const warn = (event: BeforeUnloadEvent) => {
+        event.preventDefault();
+        event.returnValue = true;
+      };
+      window.addEventListener('beforeunload', warn);
+      onCleanup(() => window.removeEventListener('beforeunload', warn));
     });
   }
 
+  canLeave(): boolean | Observable<boolean> {
+    // Logout and session expiry must always be able to remove the profile.
+    if (this.auth.session()?.kind !== 'authenticated') return true;
+    if (this.saving()) return this.saveResult.pipe(take(1));
+    if (!this.dirty()) return true;
+    return this.editPrompt()?.confirmDiscard() ?? false;
+  }
+
   private load(id: number): void {
+    this.device.set(null);
+    this.tab.set('overview');
+    this.saving.set(false);
     this.loading.set(true);
     this.loadError.set(null);
     this.saveError.set(null);
@@ -421,17 +479,19 @@ export class DeviceDetail {
       return;
     }
 
-    forkJoin({ device: this.api.get(id), groups: this.api.groups() }).subscribe({
-      next: ({ device, groups }) => {
-        this.groups.set(groups);
-        this.show(device);
-        this.loading.set(false);
-      },
-      error: (error: unknown) => {
-        this.loadError.set(describeApiError(error));
-        this.loading.set(false);
-      },
-    });
+    forkJoin({ device: this.api.get(id), groups: this.api.groups() })
+      .pipe(takeUntil(this.endEdit))
+      .subscribe({
+        next: ({ device, groups }) => {
+          this.groups.set(groups);
+          this.show(device);
+          this.loading.set(false);
+        },
+        error: (error: unknown) => {
+          this.loadError.set(describeApiError(error));
+          this.loading.set(false);
+        },
+      });
   }
 
   private show(device: Device): void {
@@ -457,17 +517,22 @@ export class DeviceDetail {
 
     this.saving.set(true);
     this.saveError.set(null);
-    this.api.update(device.id, patch).subscribe({
-      next: (updated) => {
-        this.show(updated);
-        this.saving.set(false);
-        this.saved.set(true);
-      },
-      error: (error: unknown) => {
-        this.saveError.set(describeApiError(error));
-        this.saving.set(false);
-      },
-    });
+    this.api
+      .update(device.id, patch)
+      .pipe(takeUntil(this.endEdit))
+      .subscribe({
+        next: (updated) => {
+          this.show(updated);
+          this.saving.set(false);
+          this.saved.set(true);
+          this.saveResult.next(true);
+        },
+        error: (error: unknown) => {
+          this.saveError.set(describeApiError(error));
+          this.saving.set(false);
+          this.saveResult.next(false);
+        },
+      });
   }
 
   /** The first dropdown entry shows what "automatic" currently means. */
