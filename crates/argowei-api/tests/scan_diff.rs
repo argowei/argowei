@@ -235,7 +235,8 @@ async fn waiting_trust_edit_sees_the_completed_scan_even_under_repeatable_read(
     patch_device(&h, &cookie, device, json!({"trust_level":"normal"})).await;
     sqlx::query(
         "INSERT INTO device_risk_history (device_id, reason, review) \
-         SELECT device_id, reason, review FROM device_risk_history CROSS JOIN generate_series(1,48)",
+         SELECT device_id, reason, review FROM device_risk_history CROSS JOIN generate_series(1,47) \
+         WHERE reason = 'trust_changed'",
     )
     .execute(&h.pool)
     .await
@@ -265,6 +266,13 @@ async fn waiting_trust_edit_sees_the_completed_scan_even_under_repeatable_read(
     );
     assert_eq!(edit.status, StatusCode::OK);
     assert_eq!(count(&h.pool, "device_risk_history").await, 50);
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM device_risk_history WHERE reason = 'device_discovered'",
+    )
+    .fetch_one(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 0, "the initial assessment shares the same bound");
     let latest: Value = sqlx::query_scalar(
         "SELECT review FROM device_risk_history WHERE reason = 'trust_changed' \
          ORDER BY id DESC LIMIT 1",
@@ -302,13 +310,13 @@ async fn blocked_writer(gate: &mut sqlx::PgTransaction<'_>, blocker: i32) -> i32
 async fn a_history_write_error_preserves_the_scan_and_its_event(pool: PgPool) {
     let replay = Replay::new();
     let (h, cookie, device) = setup(pool, &replay).await;
-    sqlx::query("ALTER TABLE device_risk_history ADD CONSTRAINT reject_insert CHECK (false)")
+    sqlx::query("ALTER TABLE device_risk_history ADD CONSTRAINT reject_insert CHECK (reason <> 'scan_completed')")
         .execute(&h.pool)
         .await
         .unwrap();
     replay.next("80", &[(80, "open", "http", "", "")]);
     let id = completed_scan(&h, &cookie, device, "quick").await;
-    assert_eq!(count(&h.pool, "device_risk_history").await, 0);
+    assert_eq!(count(&h.pool, "device_risk_history").await, 1);
     assert_eq!(count(&h.pool, "scan_ports").await, 1);
     let event: Value =
         sqlx::query_scalar("SELECT payload FROM events WHERE type = 'scan.completed'")

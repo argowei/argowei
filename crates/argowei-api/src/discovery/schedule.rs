@@ -6,13 +6,15 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use argowei_core::risk::Weights;
 use chrono::Utc;
 use sqlx::PgPool;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
 use tokio::time::{interval, MissedTickBehavior};
 
-use super::{record_scan, DiscoveryStatus, ScanError, ScanSummary, Scanner};
+use super::persist::record_scan_with_weights;
+use super::{DiscoveryStatus, ScanError, ScanSummary, Scanner};
 use crate::config::Settings;
 use crate::names::{self, NamePipeline};
 use crate::presence::PresencePolicy;
@@ -70,6 +72,27 @@ pub async fn run_scan(
     timeout: Duration,
     policy: &PresencePolicy,
 ) -> Result<ScanOutcome, DiscoveryError> {
+    run_scan_with_weights(
+        db,
+        scanner,
+        locks,
+        interface,
+        timeout,
+        policy,
+        Weights::default(),
+    )
+    .await
+}
+
+async fn run_scan_with_weights(
+    db: &PgPool,
+    scanner: &Arc<dyn Scanner>,
+    locks: &InterfaceLocks,
+    interface: &str,
+    timeout: Duration,
+    policy: &PresencePolicy,
+    weights: Weights,
+) -> Result<ScanOutcome, DiscoveryError> {
     let Ok(_guard) = locks.lock_for(interface).try_lock_owned() else {
         journal_attempt(db, interface, "skipped", None).await;
         return Ok(ScanOutcome::Skipped);
@@ -93,7 +116,7 @@ pub async fn run_scan(
         }
     };
 
-    let summary = record_scan(db, interface, &hosts, Utc::now(), policy)
+    let summary = record_scan_with_weights(db, interface, &hosts, Utc::now(), policy, weights)
         .await
         .map_err(DiscoveryError::Database)?;
     Ok(ScanOutcome::Completed(summary))
@@ -131,6 +154,7 @@ pub struct DiscoveryConfig {
     /// How long one scan waits for replies.
     pub timeout: Duration,
     pub presence: PresencePolicy,
+    pub risk_weights: Weights,
 }
 
 impl From<&Settings> for DiscoveryConfig {
@@ -139,6 +163,7 @@ impl From<&Settings> for DiscoveryConfig {
             interfaces: settings.discovery_interfaces.clone(),
             interval: Duration::from_secs(settings.discovery_interval_secs),
             timeout: Duration::from_secs(settings.discovery_timeout_secs),
+            risk_weights: settings.risk_weights,
             presence: PresencePolicy {
                 offline_after_missed_scans: settings.offline_after_missed_scans,
                 offline_after: Duration::from_secs(settings.offline_after_secs),
@@ -165,6 +190,7 @@ pub fn spawn(
     }
 
     let (period, timeout, policy) = (config.interval, config.timeout, config.presence);
+    let weights = config.risk_weights;
     config
         .interfaces
         .into_iter()
@@ -183,8 +209,10 @@ pub fn spawn(
 
                 loop {
                     ticker.tick().await;
-                    let outcome =
-                        run_scan(&db, &scanner, &locks, &interface, timeout, &policy).await;
+                    let outcome = run_scan_with_weights(
+                        &db, &scanner, &locks, &interface, timeout, &policy, weights,
+                    )
+                    .await;
                     status.record(&interface, &outcome, Utc::now());
                     match outcome {
                         Ok(ScanOutcome::Completed(summary)) => {

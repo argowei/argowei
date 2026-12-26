@@ -66,7 +66,7 @@ describe('DeviceRiskPanel', () => {
     const { fixture, el, load } = view;
     load().flush(snapshot);
     fixture.detectChanges();
-    const path = '/api/devices/7/risk/history';
+    const path = '/api/devices/7/risk/history?include_discovery=true';
     http.expectNone(path);
     const toggle = el.querySelector<HTMLButtonElement>('app-risk-history .toggle')!;
     toggle.click();
@@ -75,6 +75,42 @@ describe('DeviceRiskPanel', () => {
     const history = el.querySelector<HTMLElement>('#risk-history')!;
     return { ...view, toggle, request, history, path };
   }
+
+  it('distinguishes the first discovery from a port scan and preserves the observation time', () => {
+    const { fixture, request, history } = withHistory();
+    const first: SavedAssessment = {
+      id: 20,
+      schema_version: 1,
+      reason: 'device_discovered',
+      review: {
+        ...saved.review,
+        discovery: { scan_id: 18, observed_at: '2026-02-02T11:59:49Z' },
+        trust_level: 'unknown',
+        score: 15,
+        contributions: [{ signal: 'unknown_device', points: 15 }],
+        gaps: ['local_address', 'no_scan_comparison'],
+        scans: [],
+        ports: { state: 'unavailable' },
+        unavailable_reason: 'insufficient_history',
+        ports_expire_at: null,
+      },
+    };
+    request.flush({ limit: 50, items: [saved, first] });
+    fixture.detectChanges();
+    const rows = history.querySelectorAll<HTMLButtonElement>('.entry');
+    expect(rows[1].textContent).toContain('First discovery');
+    rows[1].click();
+    fixture.detectChanges();
+    expect(history.textContent).toContain('Discovery scan #18');
+    expect(history.textContent).toContain('2 Feb 2026, 11:59:49 UTC');
+    expect(history.textContent).toContain('Evaluated 2 Feb 2026, 12:00:00 UTC');
+    expect(history.textContent).toContain('needs two completed scans');
+    expect(history.textContent).not.toContain('Completed scans');
+    rows[0].click();
+    fixture.detectChanges();
+    expect(history.textContent).not.toContain('Discovery scan');
+    expect(history.textContent).toContain('Latest #8');
+  });
 
   it('keeps the original assessment visible when the current evidence expires', () => {
     vi.useFakeTimers();
@@ -152,7 +188,9 @@ describe('DeviceRiskPanel', () => {
     fixture.detectChanges();
     expect(pending.cancelled).toBe(true);
     http.expectOne('/api/devices/9/risk').flush({ ...snapshot, device_id: 9 });
-    http.expectOne('/api/devices/9/risk/history').flush({ limit: 50, items: [saved] });
+    http
+      .expectOne('/api/devices/9/risk/history?include_discovery=true')
+      .flush({ limit: 50, items: [saved] });
     fixture.detectChanges();
     expect(history.textContent).toContain('different device');
     expect(history.querySelector('.entry')).toBeNull();

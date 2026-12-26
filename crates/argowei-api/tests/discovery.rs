@@ -11,12 +11,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use argowei_api::discovery::{
-    record_scan, run_scan, DiscoveryError, InterfaceLocks, ObservedHost, ScanError, ScanOutcome,
-    ScanSummary, Scanner,
+    record_scan, run_scan, spawn, DiscoveryConfig, DiscoveryError, DiscoveryStatus, InterfaceLocks,
+    ObservedHost, ScanError, ScanOutcome, ScanSummary, Scanner,
 };
 use argowei_api::presence::PresencePolicy;
+use argowei_core::risk::Weights;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use common::{count, host, minutes, t0, POLICY};
+use serde_json::{json, Value};
 use sqlx::PgPool;
 
 const MAC_A: &str = "aa:bb:cc:00:00:01";
@@ -44,6 +46,48 @@ async fn event_types(db: &PgPool, mac: &str) -> Vec<String> {
     .fetch_all(db)
     .await
     .unwrap()
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn competing_interfaces_save_one_initial_assessment_per_device(db: PgPool) {
+    let hosts = [host(10, MAC_A)];
+    let (a, b) = tokio::join!(
+        record_scan(&db, "eth0", &hosts, t0(), &POLICY),
+        record_scan(&db, "eth1", &hosts, t0(), &POLICY)
+    );
+    assert_eq!(a.unwrap().new_devices + b.unwrap().new_devices, 1);
+    assert_eq!(count(&db, "device_sightings").await, 2);
+    assert_eq!(count(&db, "device_risk_history").await, 1);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_failed_initial_assessment_does_not_lose_discovery_or_backfill_later(db: PgPool) {
+    sqlx::query("ALTER TABLE device_risk_history ADD CONSTRAINT reject_insert CHECK (false)")
+        .execute(&db)
+        .await
+        .unwrap();
+    let hosts = [host(10, MAC_A)];
+    let first = rec(&db, &hosts, t0()).await.unwrap();
+    assert_eq!(first.new_devices, 1);
+    assert_eq!(event_types(&db, MAC_A).await, ["device.discovered"]);
+    sqlx::query("ALTER TABLE device_risk_history DROP CONSTRAINT reject_insert")
+        .execute(&db)
+        .await
+        .unwrap();
+    rec(&db, &hosts, t0() + minutes(1)).await.unwrap();
+    assert_eq!(count(&db, "device_risk_history").await, 0);
+    assert_eq!(count(&db, "device_sightings").await, 2);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn discovery_spans_multiple_bounded_batches_without_rescoring_existing_devices(db: PgPool) {
+    let hosts: Vec<_> = (1..=129u8)
+        .map(|id| host(id, &format!("02:00:00:00:00:{id:02x}")))
+        .collect();
+    rec(&db, &hosts, t0()).await.unwrap();
+    assert_eq!(count(&db, "device_risk_history").await, 129);
+    rec(&db, &hosts, t0() + minutes(5)).await.unwrap();
+    assert_eq!(count(&db, "device_risk_history").await, 129);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -218,6 +262,66 @@ impl Scanner for FakeScanner {
 }
 
 const TIMEOUT: Duration = Duration::from_secs(3);
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn scheduled_discovery_records_configured_weights_and_missing_evidence(db: PgPool) {
+    let weights = Weights {
+        unknown_device: 33,
+        unknown_vendor: 99,
+        ..Weights::default()
+    };
+    let status = DiscoveryStatus::default();
+    let scanner = FakeScanner::scripted(vec![Ok(vec![host(10, MAC_A), host(11, "not-a-mac")])]);
+    let tasks = spawn(
+        db.clone(),
+        scanner,
+        InterfaceLocks::default(),
+        status.clone(),
+        DiscoveryConfig {
+            interfaces: vec!["eth0".to_owned()],
+            interval: Duration::from_secs(300),
+            timeout: TIMEOUT,
+            presence: POLICY,
+            risk_weights: weights,
+        },
+        None,
+        Default::default(),
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while status.snapshot()[0].last_attempt_at.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    for task in tasks {
+        task.abort();
+        let _ = task.await;
+    }
+    assert_eq!(
+        status.snapshot()[0]
+            .last_summary
+            .as_ref()
+            .unwrap()
+            .new_devices,
+        2
+    );
+    let reviews: Vec<Value> =
+        sqlx::query_scalar("SELECT review FROM device_risk_history ORDER BY device_id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(reviews.len(), 2);
+    for (review, gap) in reviews.iter().zip(["local_address", "no_vendor_lookup"]) {
+        assert_eq!(review["weights"], json!(weights));
+        assert_eq!(review["score"], 33);
+        assert_eq!(
+            review["contributions"],
+            json!([{"signal":"unknown_device","points":33}])
+        );
+        assert_eq!(review["gaps"], json!([gap, "no_scan_comparison"]));
+    }
+}
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn run_scan_stores_what_the_scanner_found(db: PgPool) {

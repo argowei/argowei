@@ -55,6 +55,75 @@ async fn completed(h: &Harness, device: i32, ago: i64, target: &str, ports: &[(i
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn discovery_history_is_opt_in_and_keeps_the_first_evidence_across_edits(pool: PgPool) {
+    let (h, cookie) = admin(pool).await;
+    let existing = insert_device(&h.pool, "02:00:00:00:00:02").await;
+    let hosts = [
+        host(10, LOCAL),
+        host(11, LOCAL),
+        host(12, "02:00:00:00:00:02"),
+    ];
+    scan(&h, &hosts, t0()).await;
+    let id = device_json(&h, &cookie, LOCAL).await["id"]
+        .as_i64()
+        .unwrap() as i32;
+    let path = format!("/api/devices/{id}/risk/history?include_discovery=true");
+    assert_eq!(
+        send(&h.app, Method::GET, &path, None, None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(history(&h, &cookie, id).await["items"], json!([]));
+    let first = send(&h.app, Method::GET, &path, Some(&cookie), None).await;
+    assert_eq!(first.status, StatusCode::OK);
+    let event = &first.body["items"][0];
+    assert_eq!(event["reason"], "device_discovered");
+    let source: i64 = sqlx::query_scalar("SELECT id FROM discovery_scans")
+        .fetch_one(&h.pool)
+        .await
+        .unwrap();
+    let saved = &event["review"];
+    assert_eq!(
+        saved["discovery"],
+        json!({"scan_id": source, "observed_at": t0()})
+    );
+    assert_eq!(saved["scans"], json!([]));
+    assert_eq!(saved["unavailable_reason"], "insufficient_history");
+    assert_eq!(saved["ports_expire_at"], Value::Null);
+    let live = review(&h, &cookie, id).await;
+    for key in [
+        "device_id",
+        "trust_level",
+        "score",
+        "contributions",
+        "weights",
+        "gaps",
+        "ports",
+    ] {
+        assert_eq!(saved[key], live[key], "{key}");
+    }
+    assert!(live.get("discovery").is_none());
+    for private in [LOCAL, IP, "eth0"] {
+        assert!(!saved.to_string().contains(private));
+    }
+
+    scan(&h, &[host(14, LOCAL)], t0() + minutes(2)).await;
+    patch_device(&h, &cookie, id, json!({"trust_level":"trusted"})).await;
+    let recent = send(&h.app, Method::GET, &path, Some(&cookie), None).await;
+    assert_eq!(recent.body["items"].as_array().unwrap().len(), 2);
+    assert_eq!(recent.body["items"][1], *event);
+    let legacy = history(&h, &cookie, id).await;
+    assert_eq!(legacy["items"], json!([recent.body["items"][0]]));
+    assert_eq!(legacy["items"][0]["reason"], "trust_changed");
+    let old = format!("/api/devices/{existing}/risk/history?include_discovery=true");
+    let response = send(&h.app, Method::GET, &old, Some(&cookie), None).await;
+    assert_eq!(
+        response.body["items"],
+        json!([]),
+        "no backfill on rediscovery"
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn session_required_and_malformed_addresses_never_add_vendor_points(pool: PgPool) {
     let (h, cookie) = admin(pool).await;
     let path = "/api/devices/999/risk";

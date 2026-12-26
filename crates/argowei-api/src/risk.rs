@@ -21,6 +21,21 @@ use crate::state::AppState;
 
 const FRESHNESS: Duration = Duration::hours(24);
 
+#[derive(sqlx::FromRow)]
+struct DeviceEvidence {
+    id: i32,
+    trust_level: String,
+    mac_address: String,
+    first_seen: DateTime<Utc>,
+    evaluated_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+struct DiscoveryRef {
+    scan_id: i64,
+    observed_at: DateTime<Utc>,
+}
+
 #[derive(sqlx::FromRow, Serialize)]
 struct ScanRef {
     id: i64,
@@ -47,6 +62,8 @@ struct Review {
     weights: Weights,
     #[serde(flatten)]
     assessment: Assessment,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    discovery: Option<DiscoveryRef>,
     scans: Vec<ScanRef>,
     ports: PortEvidence,
     unavailable_reason: Option<Missing>,
@@ -68,24 +85,28 @@ pub(crate) async fn current(
     Ok(([(CACHE_CONTROL, "no-store")], Json(review)))
 }
 
+async fn devices(
+    tx: &mut Transaction<'_, Postgres>,
+    ids: &[i32],
+) -> sqlx::Result<Vec<DeviceEvidence>> {
+    // Measure freshness after any wait for a competing writer's device lock.
+    sqlx::query_as(
+        "SELECT id, trust_level, mac_address, first_seen, statement_timestamp() AS evaluated_at \
+         FROM devices WHERE id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut **tx)
+    .await
+}
+
 async fn evaluate(
     tx: &mut Transaction<'_, Postgres>,
     id: i32,
     weights: Weights,
 ) -> sqlx::Result<Option<Review>> {
-    // An event transaction may have waited for a device lock. Measure
-    // freshness at evaluation time, after that wait.
-    let Some((trust, mac, now)) = sqlx::query_as::<_, (String, String, DateTime<Utc>)>(
-        "SELECT trust_level, mac_address, statement_timestamp() FROM devices WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?
-    else {
+    let Some(device) = devices(tx, &[id]).await?.pop() else {
         return Ok(None);
     };
-    let trust_level = TrustLevel::parse(&trust)
-        .ok_or_else(|| sqlx::Error::Decode("unknown device trust level".into()))?;
     let scans: Vec<ScanRef> = sqlx::query_as(
         "SELECT id, started_at, finished_at, target_ip FROM scans \
          WHERE device_id = $1 AND status = 'completed' ORDER BY id DESC LIMIT 2",
@@ -93,26 +114,39 @@ async fn evaluate(
     .bind(id)
     .fetch_all(&mut **tx)
     .await?;
-    let valid_mac = oui::is_unicast_mac(&mac);
-    let (ports, unavailable_reason, ports_expire_at) =
-        port_evidence(tx, id, valid_mac, &scans, now).await?;
+    assess(tx, device, weights, scans, None).await.map(Some)
+}
 
-    Ok(Some(Review {
-        device_id: id,
-        evaluated_at: now,
+async fn assess(
+    tx: &mut Transaction<'_, Postgres>,
+    device: DeviceEvidence,
+    weights: Weights,
+    scans: Vec<ScanRef>,
+    discovery: Option<DiscoveryRef>,
+) -> sqlx::Result<Review> {
+    let trust_level = TrustLevel::parse(&device.trust_level)
+        .ok_or_else(|| sqlx::Error::Decode("unknown device trust level".into()))?;
+    let valid_mac = oui::is_unicast_mac(&device.mac_address);
+    let (ports, unavailable_reason, ports_expire_at) =
+        port_evidence(tx, device.id, valid_mac, &scans, device.evaluated_at).await?;
+
+    Ok(Review {
+        device_id: device.id,
+        evaluated_at: device.evaluated_at,
         trust_level,
         weights,
         assessment: risk::score(
             trust_level,
-            valid_mac.then(|| oui::lookup(&mac)),
+            valid_mac.then(|| oui::lookup(&device.mac_address)),
             ports,
             weights,
         ),
+        discovery,
         scans,
         ports,
         unavailable_reason,
         ports_expire_at,
-    }))
+    })
 }
 
 async fn port_evidence(

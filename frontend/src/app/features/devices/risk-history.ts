@@ -30,8 +30,8 @@ const PAGE_SIZE = 5;
           <p role="alert">{{ error() }}</p>
         } @else if (history(); as saved) {
           <p class="muted">
-            Up to {{ saved.limit }} assessments saved after trust changes and completed port scans.
-            The current score can change between entries.
+            Up to {{ saved.limit }} assessments, newest first. The current score can change between
+            entries.
           </p>
           @if (saved.items.length > pageSize) {
             <div class="pager">
@@ -233,6 +233,7 @@ export class RiskHistory {
     () => this.history()?.items.slice(this.offset(), this.offset() + PAGE_SIZE) ?? [],
   );
   protected readonly reasons: Record<SavedAssessment['reason'], string> = {
+    device_discovered: 'First discovery',
     trust_changed: 'Trust changed',
     scan_completed: 'Scan completed',
   };

@@ -112,6 +112,14 @@ const MISSING: Record<NonNullable<DeviceRisk['unavailable_reason']>, string> = {
           </ul>
         }
 
+        @if (archived() && risk.discovery; as source) {
+          <h3>First observation</h3>
+          <dl>
+            <dt>Discovery scan #{{ source.scan_id }}</dt>
+            <dd>{{ source.observed_at | date: stamp : 'UTC' }} UTC</dd>
+          </dl>
+        }
+
         @if (risk.scans.length) {
           <h3>Completed scans</h3>
           @if (risk.ports.state === 'compared') {
