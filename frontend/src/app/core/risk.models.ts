@@ -16,6 +16,8 @@ export interface DeviceRisk {
   /** Older API versions omit the policy. Never guess its values. */
   weights?: RiskWeights;
   score: number;
+  /** Only the first assessment refers to a discovery scan. */
+  discovery?: { scan_id: number; observed_at: string };
   contributions: {
     signal: 'unknown_device' | 'unknown_vendor' | 'new_open_port' | 'manually_trusted';
     points: number;
@@ -40,7 +42,7 @@ export interface DeviceRisk {
 /** An event-time assessment retains the rule weights that produced it. */
 export interface SavedAssessment {
   id: number;
-  reason: 'trust_changed' | 'scan_completed';
+  reason: 'trust_changed' | 'scan_completed' | 'device_discovered';
   schema_version: number;
   review: DeviceRisk & { weights: RiskWeights };
 }

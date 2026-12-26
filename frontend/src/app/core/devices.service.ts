@@ -30,7 +30,9 @@ export class DevicesService {
   }
 
   riskHistory(id: number): Observable<AssessmentHistory> {
-    return this.http.get<AssessmentHistory>(`${API_BASE}/devices/${id}/risk/history`);
+    return this.http.get<AssessmentHistory>(`${API_BASE}/devices/${id}/risk/history`, {
+      params: { include_discovery: true },
+    });
   }
 
   update(id: number, patch: DevicePatch): Observable<Device> {

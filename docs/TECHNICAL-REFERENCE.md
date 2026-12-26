@@ -393,8 +393,11 @@ the evidence and rule weights used at that time. **Older** and **Newer**
 move through five entries at a time. **Refresh** reloads the current score
 and any open history, returning to the newest entries.
 
-With an active session, `GET /api/devices/{id}/risk/history` returns the last
-50 saved assessments for one device, newest ID first. The response contains
+With an active session, `GET /api/devices/{id}/risk/history?include_discovery=true`
+returns up to 50 saved assessments for one device, newest ID first.
+For compatibility with earlier dashboards, omitting `include_discovery`
+returns only trust changes and completed port scans. All reasons share
+the same 50-entry retention limit. The response contains
 `limit` and `items`. A known device with no snapshots has an empty list.
 An unknown device returns HTTP 404.
 
@@ -405,13 +408,24 @@ Changing the weights or retiring a signal leaves earlier assessments intact.
 Snapshots exclude addresses, labels, notes, service details and raw XML.
 Deleting a device also removes its snapshots.
 
-History begins after the upgrade. A saved trust change (`trust_changed`)
+**First discovery** (`device_discovered`) captures the first assessment
+when discovery adds a new device, including during the learning period.
+`review.discovery.scan_id` identifies the discovery scan and
+`review.discovery.observed_at` records the first sighting. The assessment
+time can be later. The reference remains if retention removes the raw
+sighting. At discovery there is no port comparison. Only the saved trust
+level and available manufacturer evidence can contribute points.
+
+Existing devices receive no retroactive assessment. Repeat sightings,
+address changes and returns after an absence do not recreate an initial
+entry. A saved trust change (`trust_changed`)
 or a completed port scan (`scan_completed`) triggers an assessment even if
 the total stays the same. Failed and cancelled scans supply no measurement.
-The API logs a warning if it cannot save a snapshot and can still commit the
+The API processes first assessments in batches of at most 128 devices.
+If a snapshot or batch fails, it logs a warning and can still commit the
 underlying event. This bounded history can have gaps.
 
-Use the current endpoint for decisions. Discovery, address reassignment,
+Use the current endpoint for decisions. Later sightings, address reassignment,
 expiry and configuration changes can change the next live score without
 creating a separate history entry. When live evidence expires, the
 dashboard hides the current score but keeps historical records readable.

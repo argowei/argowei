@@ -6,6 +6,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 
 use argowei_core::device::AddressSource;
 use argowei_core::events::{DeviceDiscovered, DeviceOffline, DeviceOnline, Event, OfflinePolicy};
+use argowei_core::risk::Weights;
 
 use super::{ObservedHost, ScanSummary};
 use crate::alerts;
@@ -13,6 +14,7 @@ use crate::device_classification::classify_device;
 use crate::events;
 use crate::presence::PresencePolicy;
 use crate::retention;
+use crate::risk::history;
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
@@ -39,6 +41,17 @@ pub async fn record_scan(
     hosts: &[ObservedHost],
     seen_at: DateTime<Utc>,
     policy: &PresencePolicy,
+) -> sqlx::Result<ScanSummary> {
+    record_scan_with_weights(db, interface, hosts, seen_at, policy, Weights::default()).await
+}
+
+pub(super) async fn record_scan_with_weights(
+    db: &PgPool,
+    interface: &str,
+    hosts: &[ObservedHost],
+    seen_at: DateTime<Utc>,
+    policy: &PresencePolicy,
+    weights: Weights,
 ) -> sqlx::Result<ScanSummary> {
     let mut summary = ScanSummary {
         hosts_seen: hosts.len(),
@@ -70,6 +83,7 @@ pub async fn record_scan(
     .execute(&mut *tx)
     .await?;
 
+    let mut inserted = Vec::new();
     for host in hosts {
         let ip = host.ip.to_string();
         let device = upsert_device(&mut tx, &scan, &host.mac).await?;
@@ -78,11 +92,15 @@ pub async fn record_scan(
         record_sighting(&mut tx, scan.id, device.id, &ip).await?;
         let address = upsert_address(&mut tx, device.id, &ip, seen_at).await?;
 
-        summary.new_devices += usize::from(device.inserted);
+        if device.inserted {
+            inserted.push(device.id);
+        }
         summary.new_addresses += usize::from(address.inserted);
         summary.reassigned_addresses += usize::from(address.inserted && address.held_by_other);
     }
 
+    summary.new_devices = inserted.len();
+    history::record_discoveries(&mut tx, scan.id, &inserted, weights).await?;
     summary.went_offline =
         mark_missing_devices_offline(&mut tx, interface, seen_at, policy).await?;
 
