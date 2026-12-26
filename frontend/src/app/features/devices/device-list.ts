@@ -303,7 +303,14 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
                     {{ device.last_seen | timeAgo }}
                   </td>
                   <td class="col-ip">
-                    <code>{{ address(device) }}</code>
+                    <code>
+                      @for (part of addressParts(device); track $index) {
+                        @if (!$first) {
+                          <wbr />
+                        }
+                        <span>{{ part }}</span>
+                      }
+                    </code>
                   </td>
                 </tr>
               }
@@ -444,7 +451,7 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
     }
     th,
     td {
-      padding: 0.7rem 0.9rem;
+      padding: 0.7rem clamp(0.4rem, 3cqi - 1.35rem, 0.9rem);
       text-align: left;
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
@@ -486,13 +493,26 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
       display: block;
       font-size: 0.8rem;
       color: var(--muted);
+      white-space: normal;
     }
     code {
       font-size: 0.85em;
     }
-    /* Phones: every device becomes a card; the header turns into sort chips,
-       so no column and no sort order is lost. */
-    @container inventory (max-width: 900px) {
+    /* Keep short labels and a full IPv4 address intact as the sidebar changes width. */
+    @container inventory (width > 56.25rem) {
+      th.name {
+        min-width: 8rem;
+      }
+      td.col-group {
+        min-width: 7.25rem;
+      }
+      .col-ip code {
+        display: block;
+        min-width: 15ch;
+      }
+    }
+    /* Each device becomes a card and the column headers become sort controls. */
+    @container inventory (width <= 56.25rem) {
       table,
       tbody,
       thead {
@@ -830,13 +850,14 @@ export class DeviceList {
     return device.mac_address;
   }
 
-  /** The most recently seen address, plus how many others there are. */
-  protected address(device: Device): string {
-    if (!device.addresses.length) return '—';
-    const sorted = [...device.addresses].sort(
-      (a, b) => new Date(b.last_seen).getTime() - new Date(a.last_seen).getTime(),
+  /** Allow wrapping after IPv6 separators without inserting characters into copied text. */
+  protected addressParts(device: Device): string[] {
+    if (!device.addresses.length) return ['—'];
+    const latest = device.addresses.reduce((a, b) =>
+      Date.parse(b.last_seen) > Date.parse(a.last_seen) ? b : a,
     );
-    const extra = sorted.length - 1;
-    return extra > 0 ? `${sorted[0].ip_address} +${extra}` : sorted[0].ip_address;
+    const extra = device.addresses.length - 1;
+    const text = extra ? `${latest.ip_address} +${extra}` : latest.ip_address;
+    return text.split(/(?<=:)(?!:)/);
   }
 }

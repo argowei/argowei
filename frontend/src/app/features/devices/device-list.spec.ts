@@ -197,6 +197,40 @@ describe('DeviceList', () => {
     expect(types).toEqual(['Printer', 'IoT device', 'Unknown']);
   });
 
+  it('keeps address text intact and allows line breaks between IPv6 groups', async () => {
+    const v4 = {
+      id: 1,
+      device_id: tv.id,
+      ip_address: '198.51.100.254',
+      protocol: 'V4' as const,
+      source: 'Arp' as const,
+      first_seen: tv.first_seen,
+      last_seen: tv.first_seen,
+    };
+    const v6 = {
+      ...v4,
+      id: 2,
+      ip_address: '2001:db8:feed::1234:abcd',
+      protocol: 'V6' as const,
+      source: 'Ndp' as const,
+      last_seen: tv.last_seen,
+    };
+    const r = await render([
+      { ...tv, addresses: [v4, v6] },
+      { ...printer, addresses: [{ ...v4, device_id: printer.id }] },
+      phone,
+    ]);
+    const cells = r.el.querySelectorAll('tbody .col-ip code');
+    expect(Array.from(cells, (cell) => cell.textContent)).toEqual([
+      v4.ip_address,
+      v6.ip_address + ' +1',
+      '—',
+    ]);
+    expect(cells[0].querySelector('wbr')).toBeNull();
+    for (const br of cells[1].querySelectorAll('wbr')) br.replaceWith('|');
+    expect(cells[1].textContent).toBe('2001:|db8:|feed::|1234:|abcd +1');
+  });
+
   it('shows status and trust as text, not just colour', async () => {
     const r = await render();
     const rows = Array.from(r.el.querySelectorAll('tbody tr')).map((row) => row.textContent);
