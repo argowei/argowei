@@ -655,6 +655,15 @@ async fn stale_offline_decision_cannot_undo_a_later_sighting(db: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn stale_offline_decision_must_use_the_exact_sighting_time(db: PgPool) {
+    // This sighting is earlier than the deciding scan, but resets the miss count.
+    let summary = race_offline_write(&db, t0() + minutes(14), "eth0", true).await;
+    assert_eq!(summary.went_offline, 0);
+    assert!(is_online(&db, MAC_A).await);
+    assert_eq!(event_types(&db, MAC_A).await, vec!["device.discovered"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn stale_offline_decision_cannot_follow_a_device_to_another_interface(db: PgPool) {
     // At equal timestamps only the interface distinguishes the observations.
     let summary = race_offline_write(&db, t0(), "wlan0", true).await;
