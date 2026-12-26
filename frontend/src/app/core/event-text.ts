@@ -13,9 +13,8 @@ export function eventTypeLabel(type: string): string {
  * timeline, it only gets a plainer description.
  */
 export function describeEvent(event: TimelineEvent): string {
-  const p = event.payload;
+  const p = event.payload ?? {};
   const text = (key: string): string | null => (typeof p[key] === 'string' ? p[key] : null);
-  const number = (key: string): number | null => (typeof p[key] === 'number' ? p[key] : null);
   const where = [text('ip'), text('interface') && `on ${text('interface')}`]
     .filter(Boolean)
     .join(' ');
@@ -26,13 +25,16 @@ export function describeEvent(event: TimelineEvent): string {
     case 'device.online':
       return `Answered again${where ? ` at ${where}` : ''}.`;
     case 'device.offline': {
-      const missed = number('missed_scans');
-      const silent = number('silent_for_secs');
-      const parts = [
-        missed !== null ? `${missed} missed scan${missed === 1 ? '' : 's'}` : null,
-        silent !== null ? `silent for ${duration(silent)}` : null,
-      ].filter(Boolean);
-      return `Marked offline${parts.length ? ` after ${parts.join(', ')}` : ''}.`;
+      const evidence = offlineEvidence(event);
+      if (!evidence) return 'Marked offline.';
+      const { missed, silent } = evidence;
+      if (missed === null) {
+        return silent === null
+          ? 'Marked offline.'
+          : `Marked offline after ${duration(silent)} of silence.`;
+      }
+      const silence = silent === null ? '' : `, silent for ${duration(silent)}`;
+      return `Marked offline after ${missed} missed scan${missed === 1 ? '' : 's'}${silence}.`;
     }
     case 'device.named': {
       const from = text('from');
@@ -92,10 +94,51 @@ function profileName(profile: string | null): string {
   return profile ? profile.charAt(0).toUpperCase() + profile.slice(1) : 'Port';
 }
 
-/** "45 s", "15 min", "3 h", "2 d". */
+function count(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max
+    ? value
+    : null;
+}
+
+function reaches(value: number | null, minimum: number | null): boolean | null {
+  return value === null || minimum === null ? null : value >= minimum;
+}
+
+/** Interpret only the figures saved in a known event. Missing values stay missing. */
+export function offlineEvidence(event: TimelineEvent) {
+  if (event.type !== 'device.offline' || event.schema_version !== 1) return null;
+  const p = event.payload ?? {};
+  const policy = p['policy'];
+  const missed = count(p['missed_scans']);
+  const silent = count(p['silent_for_secs']);
+  // The v1 policy stores a u32. Current configuration limits can change.
+  const minimumScans =
+    policy && typeof policy === 'object' && 'offline_after_missed_scans' in policy
+      ? count(policy.offline_after_missed_scans, 1, 0xffff_ffff)
+      : null;
+  const minimumSeconds =
+    policy && typeof policy === 'object' && 'offline_after_secs' in policy
+      ? count(policy.offline_after_secs)
+      : null;
+  // A known shortfall rules out the conjunction even when the other pair is missing.
+  const scansMet = reaches(missed, minimumScans);
+  const timeMet = reaches(silent, minimumSeconds);
+  const met = scansMet === false || timeMet === false ? false : scansMet && timeMet;
+  return { missed, silent, minimumScans, minimumSeconds, met };
+}
+
+/** Preserve every recorded second, including near a policy boundary. */
 export function duration(seconds: number): string {
-  if (seconds < 60) return `${seconds} s`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)} min`;
-  if (seconds < 86_400) return `${Math.round(seconds / 3600)} h`;
-  return `${Math.round(seconds / 86_400)} d`;
+  const parts: string[] = [];
+  for (const [size, unit] of [
+    [86400, 'd'],
+    [3600, 'h'],
+    [60, 'min'],
+    [1, 's'],
+  ] as const) {
+    const whole = Math.floor(seconds / size);
+    if (whole) parts.push(`${whole} ${unit}`);
+    seconds %= size;
+  }
+  return parts.join(' ') || '0 s';
 }

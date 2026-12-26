@@ -104,6 +104,72 @@ describe('EventTimeline', () => {
     expect(el.querySelector('button.more')).toBeNull();
   });
 
+  const offline = (payload: Record<string, unknown> = {}) =>
+    event({
+      type: 'device.offline',
+      occurred_at: '2026-01-01T10:01:30.123Z',
+      payload: {
+        interface: 'lab-wifi',
+        last_seen: '2026-01-01T10:00:00.123Z',
+        missed_scans: 4,
+        silent_for_secs: 90,
+        policy: { offline_after_missed_scans: 4, offline_after_secs: 90 },
+        ...payload,
+      },
+    });
+
+  it('compares recorded evidence with both historical minimums and keeps it open on poll', async () => {
+    vi.useFakeTimers();
+    setup(1000);
+    const { fixture, el } = await render(page([offline()]));
+    const details = el.querySelector('details')!;
+    expect(details.open).toBe(false);
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
+    fixture.detectChanges();
+    const cells = [...details.querySelectorAll('td')].map((cell) => cell.textContent.trim());
+    expect(cells).toEqual(['4', '4', '1 min 30 s', '1 min 30 s']);
+    expect(details.textContent).toContain('lab-wifi');
+    expect(details.querySelector('time')?.dateTime).toBe('2026-01-01T10:00:00.123Z');
+    expect(details.textContent).toContain('Both minimums were met');
+    await vi.advanceTimersByTimeAsync(1000);
+    listRequest((p) => p.has('after')).flush(page([event()]));
+    fixture.detectChanges();
+    expect(el.querySelector('details')).toBe(details);
+    expect(details.open).toBe(true);
+    fixture.destroy();
+  });
+
+  it('distinguishes a missing policy, a zero time minimum and contradictory evidence', async () => {
+    setup();
+    const { fixture, el } = await render(
+      page([
+        offline({ policy: null, last_seen: 'not a timestamp' }),
+        offline({ policy: { offline_after_missed_scans: 1, offline_after_secs: 0 } }),
+        offline({ silent_for_secs: 89 }),
+        offline({ missed_scans: 3 }),
+        offline({ missed_scans: 3, silent_for_secs: null }),
+        offline({ missed_scans: null, silent_for_secs: 89 }),
+        { ...offline(), schema_version: 2 },
+        event(),
+      ]),
+    );
+    const panels = [...el.querySelectorAll('details')];
+    expect(panels).toHaveLength(6);
+    for (const panel of panels) {
+      panel.open = true;
+      panel.dispatchEvent(new Event('toggle'));
+    }
+    fixture.detectChanges();
+    expect(panels[0].textContent).toContain('Unavailable');
+    expect(panels[0].querySelector('td:last-child')?.textContent.trim()).toBe('No data');
+    expect(panels[0].textContent).not.toContain('not a timestamp');
+    expect(panels[0].textContent).not.toContain('Both minimums were met');
+    expect(panels[1].querySelector('tr:last-child td:last-child')?.textContent.trim()).toBe('0 s');
+    expect(panels[1].textContent).toContain('Both minimums were met');
+    for (const panel of panels.slice(2)) expect(panel.textContent).toContain('below');
+  });
+
   it('starts filtered to the device from the URL and sends filters to the API', async () => {
     setup();
     const fixture = TestBed.createComponent(EventTimeline);

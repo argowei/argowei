@@ -1,5 +1,5 @@
 import { TimelineEvent } from './event.models';
-import { describeEvent, duration, eventTypeLabel } from './event-text';
+import { describeEvent, duration, eventTypeLabel, offlineEvidence } from './event-text';
 
 function event(type: string, payload: Record<string, unknown>): TimelineEvent {
   return {
@@ -42,6 +42,17 @@ describe('describeEvent', () => {
     expect(
       describeEvent(event('device.named', { from: 'a', to: 'b', source: 'carrier pigeon' })),
     ).toBe('Renamed from "a" to "b".');
+  });
+
+  it('only interprets valid measurements in known offline events', () => {
+    const item = event('device.offline', { missed_scans: 2, silent_for_secs: 89 });
+    expect(describeEvent(item)).toContain('silent for 1 min 29 s');
+    expect(describeEvent({ ...item, schema_version: 2 })).toBe('Marked offline.');
+    for (const bad of [-1, 0.5, '5', NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(
+        describeEvent(event('device.offline', { missed_scans: bad, silent_for_secs: bad })),
+      ).toBe('Marked offline.');
+    }
   });
 
   it('describes scan outcomes', () => {
@@ -113,5 +124,49 @@ describe('duration', () => {
     expect(duration(900)).toBe('15 min');
     expect(duration(3 * 3600)).toBe('3 h');
     expect(duration(2 * 86_400)).toBe('2 d');
+  });
+
+  it('keeps seconds on both sides of a policy boundary', () => {
+    expect(duration(0)).toBe('0 s');
+    expect(duration(90)).toBe('1 min 30 s');
+    expect(duration(899)).toBe('14 min 59 s');
+    expect(duration(901)).toBe('15 min 1 s');
+    expect(duration(90_061)).toBe('1 d 1 h 1 min 1 s');
+  });
+});
+
+describe('offlineEvidence', () => {
+  it('uses the v1 unsigned 32-bit scan minimum even for historical settings', () => {
+    const saved = (scans: number) =>
+      offlineEvidence(
+        event('device.offline', {
+          missed_scans: 4_294_967_296,
+          silent_for_secs: 90,
+          policy: { offline_after_missed_scans: scans, offline_after_secs: 90 },
+        }),
+      );
+    expect(saved(4_294_967_295)?.met).toBe(true);
+    expect(saved(4_294_967_296)?.minimumScans).toBeNull();
+    expect(saved(4_294_967_296)?.met).toBeNull();
+  });
+
+  it('does not coerce damaged thresholds or substitute current defaults', () => {
+    const policy = { offline_after_missed_scans: 2, offline_after_secs: 90 };
+    const payload = { missed_scans: 2, silent_for_secs: 90, policy };
+    for (const invalid of [
+      { ...policy, offline_after_missed_scans: 0 },
+      { ...policy, offline_after_secs: '90' },
+      { ...policy, offline_after_secs: -1 },
+      { ...policy, offline_after_secs: 89.9 },
+      { ...policy, offline_after_missed_scans: Number.MAX_SAFE_INTEGER + 1 },
+    ]) {
+      expect(
+        offlineEvidence(event('device.offline', { ...payload, policy: invalid }))?.met,
+      ).toBeNull();
+    }
+    expect(offlineEvidence(event('device.online', payload))).toBeNull();
+    expect(
+      offlineEvidence(event('device.offline', { ...payload, missed_scans: null }))?.met,
+    ).toBeNull();
   });
 });
