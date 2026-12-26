@@ -1,7 +1,7 @@
 import { HttpTestingController } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 
-import { DeviceRisk } from '../../core/risk.models';
+import { DeviceRisk, SavedAssessment } from '../../core/risk.models';
 import { providePageTesting } from '../../testing';
 import { DeviceRiskPanel } from './device-risk-panel';
 
@@ -22,6 +22,21 @@ const snapshot: DeviceRisk = {
   ports: { state: 'compared', opened: 2, uncompared: 1 },
   unavailable_reason: null,
   ports_expire_at: '2026-02-02T12:00:05Z',
+};
+
+const saved: SavedAssessment = {
+  id: 21,
+  schema_version: 1,
+  reason: 'scan_completed',
+  review: {
+    ...snapshot,
+    weights: { unknown_device: 15, unknown_vendor: 0, new_open_port: 42, trusted_discount: 12 },
+    contributions: [
+      { signal: 'new_open_port', points: 42 },
+      { signal: 'manually_trusted', points: -12 },
+    ],
+    score: 30,
+  },
 };
 
 describe('DeviceRiskPanel', () => {
@@ -45,6 +60,119 @@ describe('DeviceRiskPanel', () => {
     const load = () => http.expectOne({ method: 'GET', url: '/api/devices/7/risk' });
     return { fixture, el, load, button: el.querySelector('button')! };
   }
+
+  function withHistory() {
+    const view = render();
+    const { fixture, el, load } = view;
+    load().flush(snapshot);
+    fixture.detectChanges();
+    const path = '/api/devices/7/risk/history';
+    http.expectNone(path);
+    const toggle = el.querySelector<HTMLButtonElement>('app-risk-history .toggle')!;
+    toggle.click();
+    fixture.detectChanges();
+    const request = http.expectOne({ method: 'GET', url: path });
+    const history = el.querySelector<HTMLElement>('#risk-history')!;
+    return { ...view, toggle, request, history, path };
+  }
+
+  it('keeps the original assessment visible when the current evidence expires', () => {
+    vi.useFakeTimers();
+    const { fixture, el, request, history } = withHistory();
+    request.flush({ limit: 50, items: [saved] });
+    fixture.detectChanges();
+    const entry = history.querySelector<HTMLButtonElement>('.entry')!;
+    expect(entry.textContent).toContain('Scan completed');
+    entry.click();
+    fixture.detectChanges();
+    expect(entry.getAttribute('aria-expanded')).toBe('true');
+    expect(el.querySelector('.score strong')?.textContent).toBe('0');
+    expect(history.querySelector('.score strong')?.textContent).toBe('30');
+    expect(history.querySelector('details')?.open).toBe(true);
+    expect(Array.from(history.querySelectorAll('details dd'), (cell) => cell.textContent)).toEqual([
+      '+15',
+      'Off',
+      '+42',
+      '-12',
+    ]);
+    expect(history.querySelector('.signals')?.textContent).toContain('+42');
+    expect(history.textContent).toContain('prior state: 1');
+    expect(history.textContent).toContain('Previous #6');
+    expect(history.textContent).toContain('Evidence cutoff');
+    vi.advanceTimersByTime(6000);
+    fixture.detectChanges();
+    expect(el.textContent).toContain('evidence has expired');
+    expect(el.querySelectorAll('.score')).toHaveLength(1);
+    expect(history.textContent).toContain('Score at the time');
+  });
+
+  it('pages locally, keeps keyboard focus and replaces open history on refresh', () => {
+    const { fixture, request, history, load, button, path } = withHistory();
+    const items = Array.from({ length: 6 }, (_, i) => ({
+      ...saved,
+      id: 10 - i,
+      reason: i === 5 ? 'trust_changed' : 'scan_completed',
+    }));
+    request.flush({ limit: 50, items });
+    fixture.detectChanges();
+    const [newer, older] = Array.from(history.querySelectorAll<HTMLButtonElement>('.pager button'));
+    expect(history.querySelectorAll('.entry')).toHaveLength(5);
+    history.querySelector<HTMLButtonElement>('.entry')!.click();
+    fixture.detectChanges();
+    older.focus();
+    older.click();
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(older);
+    expect(older.getAttribute('aria-disabled')).toBe('true');
+    expect(history.querySelector('.assessment')).toBeNull();
+    expect(history.querySelectorAll('.entry')).toHaveLength(1);
+    expect(history.textContent).toContain('Trust changed');
+    newer.click();
+    fixture.detectChanges();
+    expect(history.textContent).not.toContain('Trust changed');
+    http.expectNone(path);
+    button.click();
+    fixture.detectChanges();
+    expect(history.querySelector('.entry')).toBeNull();
+    load().flush({}, { status: 503, statusText: 'Unavailable' });
+    http.expectOne(path).flush({ limit: 50, items: [] });
+    fixture.detectChanges();
+    expect(history.textContent).toContain('No assessments saved');
+  });
+
+  it('cancels a pending history read on collapse and when switching devices', () => {
+    const { fixture, toggle, request, history, path } = withHistory();
+    toggle.click();
+    fixture.detectChanges();
+    expect(request.cancelled).toBe(true);
+    toggle.click();
+    fixture.detectChanges();
+    const pending = http.expectOne(path);
+    fixture.componentRef.setInput('deviceId', 9);
+    fixture.detectChanges();
+    expect(pending.cancelled).toBe(true);
+    http.expectOne('/api/devices/9/risk').flush({ ...snapshot, device_id: 9 });
+    http.expectOne('/api/devices/9/risk/history').flush({ limit: 50, items: [saved] });
+    fixture.detectChanges();
+    expect(history.textContent).toContain('different device');
+    expect(history.querySelector('.entry')).toBeNull();
+  });
+
+  it('isolates unavailable and unsupported histories from the current assessment', () => {
+    const { fixture, el, toggle, request, history, path } = withHistory();
+    request.flush({}, { status: 404, statusText: 'Not Found' });
+    fixture.detectChanges();
+    expect(history.textContent).toContain('history is unavailable');
+    for (let i = 0; i < 2; i++) {
+      toggle.click();
+      fixture.detectChanges();
+    }
+    http.expectOne(path).flush({ limit: 50, items: [{ ...saved, schema_version: 2 }] });
+    fixture.detectChanges();
+    expect(history.textContent).toContain('cannot display');
+    expect(history.querySelector('.entry')).toBeNull();
+    expect(el.querySelector('.score strong')?.textContent).toBe('0');
+  });
 
   it('explains a zero total, including both signed signals, scan references and gaps', () => {
     const { fixture, el, load } = render();

@@ -4,7 +4,7 @@ import { Observable } from 'rxjs';
 
 import { Device, DevicePatch } from './device.models';
 import { Group } from './group.models';
-import { DeviceRisk } from './risk.models';
+import { AssessmentHistory, DeviceRisk } from './risk.models';
 import { API_BASE } from './api';
 
 /** How often the device list refreshes itself, in ms. 0 turns polling off. */
@@ -27,6 +27,10 @@ export class DevicesService {
 
   risk(id: number): Observable<DeviceRisk> {
     return this.http.get<DeviceRisk>(`${API_BASE}/devices/${id}/risk`);
+  }
+
+  riskHistory(id: number): Observable<AssessmentHistory> {
+    return this.http.get<AssessmentHistory>(`${API_BASE}/devices/${id}/risk/history`);
   }
 
   update(id: number, patch: DevicePatch): Observable<Device> {
