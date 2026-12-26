@@ -356,10 +356,20 @@ curl -X POST http://localhost:8000/api/alerts/1/acknowledge -b cookies.txt
 curl -X POST http://localhost:8000/api/alerts/1/resolve -b cookies.txt
 ```
 
-Each alert carries `suggested_actions`. *Trust* and *Restrict* only classify
-the device (trust level) and then resolve the alert. *Block* and *Quarantine*
-are listed but disabled until enforcement (gateway or router integration)
-exists.
+New-device alerts carry `suggested_actions`. **Acknowledge** leaves the alert
+active. **Resolve** closes it. Neither changes device trust. Both remain
+available for an open alert after the device leaves the inventory.
+
+**Trust** and **Restrict** set the device's trust level and then resolve the
+alert. Network access stays unchanged. Expand **Unavailable actions** to see
+why an action such as **Block** or **Quarantine** cannot run.
+
+The two writes are separate. The dashboard requests resolution only after
+the device response confirms the expected ID and trust level. If that first
+request times out, check the device profile before retrying. If the trust level
+was saved but resolution is unconfirmed, use **Resolve** to retry only the
+second step. Each request has a ten-second timeout. A timeout does not tell
+you whether the server committed a change.
 
 **Active** includes open and acknowledged alerts. The navigation badge counts
 only open alerts. The dashboard checks the first page every 15 seconds.
