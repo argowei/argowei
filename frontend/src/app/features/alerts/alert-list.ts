@@ -525,8 +525,12 @@ export class AlertList {
     request.subscribe({
       next: (updated) => {
         this.finish(alert.id);
-        const expected = action === 'acknowledge' ? 'acknowledged' : 'resolved';
-        if (updated?.id !== alert.id || updated.status !== expected) {
+        // The API reads back after commit. Another session may already
+        // have resolved the same alert by the time acknowledgement returns.
+        const confirmed =
+          updated?.status === 'resolved' ||
+          (action === 'acknowledge' && updated?.status === 'acknowledged');
+        if (updated?.id !== alert.id || !confirmed) {
           const detail = 'Unexpected alert response. Refresh the list to check its status.';
           this.failures.update((all) => ({ ...all, [alert.id]: { detail, saved } }));
           return;

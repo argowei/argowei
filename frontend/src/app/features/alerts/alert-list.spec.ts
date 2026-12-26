@@ -287,6 +287,27 @@ describe('AlertList', () => {
       expect(buttons(r.el).some((b) => b.textContent?.trim() === 'Resolve')).toBe(true);
     });
 
+    it('reloads when the acknowledged alert is already resolved at readback', () => {
+      const r = render();
+      button(r.el, 'Acknowledge').click();
+      r.http.expectOne('/api/alerts/5/acknowledge').flush(alert({ status: 'resolved' }));
+      flushReload(r, []);
+      expect(r.el.querySelector('.alert')).toBeNull();
+      expect(r.el.querySelector('[role=alert]')).toBeNull();
+      expect(r.el.textContent).toContain('No active alerts');
+    });
+
+    it('does not accept an acknowledged alert as proof of resolution', () => {
+      const r = render();
+      button(r.el, 'Resolve').click();
+      r.http.expectOne('/api/alerts/5/resolve').flush(alert({ status: 'acknowledged' }));
+      r.fixture.detectChanges();
+      expect(r.el.querySelector('[role=alert]')!.textContent).toContain(
+        'Unexpected alert response',
+      );
+      expect(button(r.el, 'Resolve').disabled).toBe(false);
+    });
+
     it('resolves an alert, which then leaves the active list', () => {
       const r = render();
 
