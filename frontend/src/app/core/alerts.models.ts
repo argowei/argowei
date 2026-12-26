@@ -61,3 +61,14 @@ export interface AlertsStatus {
 
 /** `active` is open plus acknowledged. */
 export type AlertView = 'active' | 'resolved';
+
+export interface WebhookStatus {
+  mode: 'disabled' | 'unavailable' | 'enabled';
+  delivered: number;
+  failed: number;
+  dropped: number;
+  last_success_at: string | null;
+  last_failure_at: string | null;
+  last_failure: { kind: 'transport' | 'timeout' } | { kind: 'http'; status: number } | null;
+  test: 'idle' | 'pending' | 'delivered' | 'failed';
+}

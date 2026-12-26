@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{header, Request, Uri};
-use axum::routing::get;
+use axum::http::{header, Request, StatusCode, Uri};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
@@ -47,11 +47,20 @@ fn log_filter<S: tracing::Subscriber>(
 }
 
 pub(crate) fn router() -> Router<AppState> {
-    Router::new().route("/api/alerts/webhook", get(status))
+    Router::new()
+        .route("/api/alerts/webhook", get(status))
+        .route("/api/alerts/webhook/test", post(test_delivery))
 }
 
 async fn status(State(state): State<AppState>) -> Json<delivery::Status> {
     Json(state.notifications.snapshot())
+}
+
+async fn test_delivery(
+    State(state): State<AppState>,
+) -> Result<StatusCode, crate::error::ApiError> {
+    state.notifications.queue_test()?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 const CREDENTIAL: &str = "argowei-webhook";
@@ -60,7 +69,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A scan can supply only an aggregate count, never an alert payload.
 #[derive(Clone, Copy)]
-pub enum Message {
+enum Message {
     NewDevices(NonZeroUsize),
     Test,
 }

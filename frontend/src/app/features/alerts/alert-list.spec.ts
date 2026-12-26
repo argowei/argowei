@@ -207,8 +207,10 @@ describe('AlertList', () => {
     );
     expect(button(el, 'Trust').disabled).toBe(true);
     expect(button(el, 'Block').disabled).toBe(true);
-    expect(el.querySelector('details')!.textContent).toContain('Read-only device');
-    expect(el.querySelector('details')!.textContent).toContain('unavailable in this dashboard');
+    expect(el.querySelector('.alert details')!.textContent).toContain('Read-only device');
+    expect(el.querySelector('.alert details')!.textContent).toContain(
+      'unavailable in this dashboard',
+    );
     expect(button(el, 'Resolve').disabled).toBe(false);
   });
 
@@ -818,7 +820,7 @@ describe('AlertList', () => {
     expect(el.querySelector('.meta')!.textContent).toContain('00:80:77:aa:bb:01');
     expect(button(el, 'Trust').disabled).toBe(true);
     expect(button(el, 'Restrict').disabled).toBe(true);
-    expect(el.querySelector('details')!.textContent).toContain('no longer in the inventory');
+    expect(el.querySelector('.alert details')!.textContent).toContain('no longer in the inventory');
     expect(button(el, 'Acknowledge').disabled).toBe(false);
     expect(button(el, 'Resolve').disabled).toBe(false);
     button(el, 'Trust').click();

@@ -8,13 +8,15 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use tokio::sync::mpsc;
-use tokio::time::sleep;
+use tokio::time::{sleep, Instant};
 
 use super::{Failure, Message, Webhook};
+use crate::error::ApiError;
 
 const CAPACITY: usize = 16;
 const SPACING: Duration = Duration::from_secs(5);
 const ATTEMPTS: u32 = 3;
+const TEST_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Default, Clone, Copy, Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
@@ -23,6 +25,16 @@ pub(super) enum Mode {
     Disabled,
     Unavailable,
     Enabled,
+}
+
+#[derive(Default, Clone, Copy, Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum TestState {
+    #[default]
+    Idle,
+    Pending,
+    Delivered,
+    Failed,
 }
 
 /// Process-local counters for summaries, not the number of devices.
@@ -35,6 +47,9 @@ pub struct Status {
     pub(super) last_success_at: Option<DateTime<Utc>>,
     pub(super) last_failure_at: Option<DateTime<Utc>>,
     pub(super) last_failure: Option<Failure>,
+    pub(super) test: TestState,
+    #[serde(skip)]
+    next_test: Option<Instant>,
 }
 
 #[derive(Default, Clone)]
@@ -89,6 +104,33 @@ impl Notifications {
         }
     }
 
+    /// One pending test at most, shared by every session on this server.
+    pub(super) fn queue_test(&self) -> Result<(), ApiError> {
+        let tx = self
+            .tx
+            .as_ref()
+            .ok_or(ApiError::Conflict("webhook unavailable"))?;
+        let mut status = self.status.lock().unwrap();
+        let now = Instant::now();
+        if let Some(wait) = status
+            .next_test
+            .and_then(|when| when.checked_duration_since(now))
+            .filter(|d| !d.is_zero())
+        {
+            return Err(ApiError::TooManyRequests {
+                retry_after_secs: wait.as_secs_f64().ceil() as u64,
+            });
+        }
+        if status.test == TestState::Pending || tx.capacity() < CAPACITY {
+            return Err(ApiError::Conflict("webhook busy"));
+        }
+        tx.try_send(Message::Test)
+            .map_err(|_| ApiError::Conflict("webhook busy"))?;
+        status.test = TestState::Pending;
+        status.next_test = Some(now + TEST_INTERVAL);
+        Ok(())
+    }
+
     pub(super) fn snapshot(&self) -> Status {
         let mut status = self.status.lock().unwrap().clone();
         if self.tx.as_ref().is_some_and(mpsc::Sender::is_closed) {
@@ -108,8 +150,12 @@ async fn deliver<F: std::future::Future<Output = Result<(), Failure>>>(
             match send(message).await {
                 Ok(()) => {
                     let mut state = status.lock().unwrap();
-                    state.delivered += 1;
-                    state.last_success_at = Some(Utc::now());
+                    if matches!(message, Message::Test) {
+                        state.test = TestState::Delivered;
+                    } else {
+                        state.delivered += 1;
+                        state.last_success_at = Some(Utc::now());
+                    }
                     break;
                 }
                 Err(reason) if reason.retryable() && attempt < ATTEMPTS => {
@@ -119,9 +165,13 @@ async fn deliver<F: std::future::Future<Output = Result<(), Failure>>>(
                 Err(reason) => {
                     tracing::warn!(?reason, attempt, "webhook delivery failed");
                     let mut state = status.lock().unwrap();
-                    state.failed += 1;
-                    state.last_failure_at = Some(Utc::now());
-                    state.last_failure = Some(reason);
+                    if matches!(message, Message::Test) {
+                        state.test = TestState::Failed;
+                    } else {
+                        state.failed += 1;
+                        state.last_failure_at = Some(Utc::now());
+                        state.last_failure = Some(reason);
+                    }
                     break;
                 }
             }

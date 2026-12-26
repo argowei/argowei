@@ -2,7 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, InjectionToken, inject, signal } from '@angular/core';
 import { Observable, tap } from 'rxjs';
 
-import { Alert, AlertPage, AlertView, AlertsStatus } from './alerts.models';
+import { Alert, AlertPage, AlertView, AlertsStatus, WebhookStatus } from './alerts.models';
 import { API_BASE } from './api';
 
 /** How often the alert list and the navigation badge refresh, in ms. 0 turns polling off. */
@@ -29,6 +29,14 @@ export class AlertsService {
     return this.http
       .get<AlertsStatus>(`${API_BASE}/alerts/status`)
       .pipe(tap((status) => this.status.set(status)));
+  }
+
+  webhookStatus(): Observable<WebhookStatus> {
+    return this.http.get<WebhookStatus>(`${API_BASE}/alerts/webhook`);
+  }
+
+  testWebhook(): Observable<void> {
+    return this.http.post<void>(`${API_BASE}/alerts/webhook/test`, null);
   }
 
   acknowledge(id: number): Observable<Alert> {

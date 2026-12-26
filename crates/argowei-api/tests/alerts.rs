@@ -369,10 +369,19 @@ async fn webhook_status_exposes_only_delivery_health(pool: PgPool) {
     assert_eq!(
         reply.body,
         json!({
-            "mode": "disabled", "delivered": 0, "failed": 0, "dropped": 0,
+            "mode": "disabled", "delivered": 0, "failed": 0, "dropped": 0, "test": "idle",
             "last_failure": null, "last_success_at": null, "last_failure_at": null
         })
     );
+    let reply = send(
+        &h.app,
+        Method::POST,
+        "/api/alerts/webhook/test",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -383,6 +392,7 @@ async fn alerts_require_a_session(pool: PgPool) {
         (Method::GET, "/api/alerts"),
         (Method::GET, "/api/alerts/status"),
         (Method::GET, "/api/alerts/webhook"),
+        (Method::POST, "/api/alerts/webhook/test"),
         (Method::POST, "/api/alerts/1/acknowledge"),
         (Method::POST, "/api/alerts/1/resolve"),
     ] {

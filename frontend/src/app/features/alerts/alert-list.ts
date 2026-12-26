@@ -22,6 +22,7 @@ import { DevicesService } from '../../core/devices.service';
 import { poll } from '../../core/poll';
 import { TimeAgoPipe } from '../../shared/time-ago.pipe';
 import { AlertAction, AlertActions, AlertTrustLevel } from './alert-actions';
+import { WebhookDelivery } from './webhook-delivery';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -38,7 +39,7 @@ interface ActionFailure {
  */
 @Component({
   selector: 'app-alert-list',
-  imports: [AlertActions, DatePipe, RouterLink, TimeAgoPipe],
+  imports: [AlertActions, DatePipe, RouterLink, TimeAgoPipe, WebhookDelivery],
   template: `
     <section class="page">
       <header class="page-head">
@@ -68,6 +69,8 @@ interface ActionFailure {
           </button>
         </div>
       </header>
+
+      <app-webhook-delivery />
 
       @if (baseline(); as b) {
         @if (b.state === 'pending') {
