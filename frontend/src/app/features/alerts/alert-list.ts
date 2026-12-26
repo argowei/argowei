@@ -140,7 +140,7 @@ interface ActionFailure {
             <li #row class="alert" [class.resolved]="alert.status === 'resolved'">
               <div class="top">
                 <span class="pill" [class]="'sev-' + alert.severity">{{ alert.severity }}</span>
-                <h2 #heading tabindex="-1">
+                <h2 #heading [id]="'alert-' + alert.id" tabindex="-1">
                   {{ title(alert) }}
                   @if (alert.device; as device) {
                     · <a [routerLink]="['/devices', device.id]">{{ device.display_name }}</a>
@@ -455,18 +455,17 @@ export class AlertList {
       .subscribe({
         next: (page) => {
           if (older) {
-            const first = this.alerts().length;
             this.alerts.update((rows) => [...rows, ...page.items]);
             // Do not move focus if the reader left the button during the request.
-            if (page.items.length && button?.matches(':focus')) {
+            if (button?.matches(':focus')) {
               afterNextRender(
                 () => {
                   // On the last page the button disappears, leaving focus on the body.
                   const { activeElement, body } = button.ownerDocument;
                   if (activeElement !== button && (button.isConnected || activeElement !== body))
                     return;
-                  if (this.alerts()[first] === page.items[0])
-                    this.headings()[first]?.nativeElement.focus();
+                  const target = this.heading(page.items[0]) ?? this.more() ?? this.latest();
+                  target?.nativeElement.focus();
                 },
                 { injector: this.injector },
               );
@@ -565,6 +564,13 @@ export class AlertList {
     });
   }
 
+  // Multiple writes can finish before the next render. DOM positions can
+  // lag behind the current array, but each surviving heading keeps its ID.
+  private heading(item: Alert | undefined): ElementRef<HTMLHeadingElement> | undefined {
+    if (!item) return undefined;
+    return this.headings().find((ref) => ref.nativeElement.id === 'alert-' + item.id);
+  }
+
   private applyResult(updated: Alert, row: HTMLLIElement): void {
     const rows = this.alerts();
     const index = rows.findIndex((item) => item.id === updated.id);
@@ -573,8 +579,11 @@ export class AlertList {
         // Move before removing the focused row. Remaining nodes retain
         // their identity because the template tracks each alert by ID.
         if (row.matches(':focus-within')) {
-          const headings = this.headings();
-          const target = headings[index + 1] ?? headings[index - 1] ?? this.more() ?? this.latest();
+          const target =
+            this.heading(rows[index + 1]) ??
+            this.heading(rows[index - 1]) ??
+            this.more() ??
+            this.latest();
           target?.nativeElement.focus();
         }
         this.alerts.set(rows.filter((item) => item.id !== updated.id));
@@ -583,10 +592,13 @@ export class AlertList {
       }
     }
 
-    // An older page is disjoint from the visible rows. Leave its cursor
-    // and request intact. Restart a first-page read that could be stale.
+    // After a view change or Show latest, an older read can cover the
+    // just-updated ID. Restart only reads that could reintroduce stale data.
     const pending = this.pending();
-    if (pending === 'refresh' || pending === 'load') this.read(pending);
+    if (pending === 'older') {
+      const cursor = this.nextBefore();
+      if (cursor !== null && updated.id < cursor) this.read('older', this.more()?.nativeElement);
+    } else if (pending === 'refresh' || pending === 'load') this.read(pending);
     else if (!this.history()) this.read('poll');
   }
 

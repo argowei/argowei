@@ -522,6 +522,53 @@ describe('AlertList', () => {
       expect(document.activeElement).toBe(cards(r)[0].querySelector('h2'));
     });
 
+    it('refreshes an older read covering the updated row after Show latest', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      more(r).click();
+      list('active', 9).flush(page([alert({ id: 4 })]));
+      r.fixture.detectChanges();
+      start(r, 1);
+      latest(r).click();
+      list('active').flush(page([alert({ id: 9 })], 9));
+      r.fixture.detectChanges();
+      more(r).click();
+      const stale = list('active', 9);
+      finish(r, 4);
+      expect(stale.cancelled).toBe(true);
+      list('active', 9).flush(page([alert({ id: 3 })]));
+      r.fixture.detectChanges();
+      expect(cards(r)).toHaveLength(2);
+      expect(cards(r)[1].querySelector('h2')!.id).toBe('alert-3');
+    });
+
+    it('finds the surviving heading by ID when two writes finish before rendering', () => {
+      const r = render(page([alert({ id: 9 }), alert({ id: 7 })], 7));
+      more(r).click();
+      list('active', 7).flush(page([alert({ id: 6 })]));
+      r.fixture.detectChanges();
+      start(r, 0);
+      start(r, 1);
+      for (const id of [9, 7]) {
+        r.http.expectOne('/api/alerts/' + id + '/resolve').flush(alert({ id, status: 'resolved' }));
+        r.http.expectOne('/api/alerts/status').flush(status());
+      }
+      r.fixture.detectChanges();
+      expect(cards(r)).toHaveLength(1);
+      expect(document.activeElement).toBe(cards(r)[0].querySelector('h2'));
+    });
+
+    it('moves from a disappearing Load more to Show latest after an empty response', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      more(r).click();
+      const older = list('active', 9);
+      start(r, 0);
+      finish(r, 9);
+      older.flush(page([]));
+      r.fixture.detectChanges();
+      expect(document.activeElement).toBe(latest(r));
+      expect(r.el.textContent).not.toContain('No active alerts');
+    });
+
     it('leaves focus with the reader after a delayed resolution', () => {
       const r = render(page([alert({ id: 9 })], 9));
       more(r).click();
