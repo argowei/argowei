@@ -157,16 +157,17 @@ describe('EventTimeline', () => {
     const older = listRequest((p) => p.get('before') === 'c9');
     severity(el, 'warning');
     const warnings = listRequest((p) => p.get('severity') === 'warning');
+    expect(older.cancelled).toBe(true);
     severity(el, 'critical');
     listRequest((p) => p.get('severity') === 'critical').flush(page([]));
+    expect(warnings.cancelled).toBe(true);
     await vi.advanceTimersByTimeAsync(1000);
     const polling = listRequest((p) => p.get('severity') === 'critical');
     severity(el, '');
     const current = listRequest((p) => !p.has('severity'));
-    fixture.destroy();
-    expect(older.cancelled).toBe(true);
-    expect(warnings.cancelled).toBe(true);
     expect(polling.cancelled).toBe(true);
+    expect(current.cancelled).toBe(false);
+    fixture.destroy();
     expect(current.cancelled).toBe(true);
   });
 
