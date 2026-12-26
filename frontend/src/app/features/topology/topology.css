@@ -3,6 +3,10 @@ app-topology {
   container-type: inline-size;
 }
 app-topology .topology-view {
+  /* The graph renderer hides groups that would otherwise use grid or flex. */
+  [hidden] {
+    display: none !important;
+  }
   .sr-only {
     position: absolute;
     width: 1px;
@@ -412,8 +416,25 @@ app-topology .topology-view {
     margin-top: -14px;
   }
   #inventory-link {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-height: 44px;
+    margin-bottom: 14px;
+    padding: 0.5rem 0.8rem;
+    color: var(--accent-text);
+    background: var(--accent-surface);
+    border: 1px solid var(--accent-border);
+    border-radius: 0.5rem;
     font-size: 0.82rem;
     font-weight: 625;
+  }
+  #inventory-link:hover {
+    border-color: var(--accent);
+  }
+  #inventory-link span {
+    font-size: 1.1rem;
   }
   @container (max-width: 760px) {
     .layout {
@@ -486,7 +507,9 @@ app-topology .topology-view {
       width: 44px;
       min-height: 44px;
     }
-    #detail-title {
+    .mobile-graph-tools :is(button, a),
+    #detail-title,
+    #inventory-link {
       scroll-margin-block-start: 4.5rem;
     }
   }

@@ -6,7 +6,6 @@
     </div>
     <time id="snapshot"></time>
   </div>
-  <p id="status" class="state" role="status">Loading devices…</p>
   <div class="topology-filters" id="topology-filters" hidden>
     <label
       >Interface
@@ -20,6 +19,7 @@
       <button type="button" class="control" id="next-page">Next</button>
     </div>
   </div>
+  <p id="status" class="state" role="status">Loading devices…</p>
   <div class="layout" id="layout" hidden>
     <section class="panel map-panel" aria-labelledby="map-title">
       <header class="panel-header">
@@ -103,11 +103,14 @@
             <span id="device-category"></span>
           </div>
         </div>
+        <a
+          id="inventory-link"
+          [routerLink]="selectedId() === null ? null : ['/devices', selectedId()]"
+          aria-describedby="device-name"
+          >Open in inventory <span aria-hidden="true">→</span></a
+        >
         <dl id="device-fields"></dl>
         <dl id="device-live" class="device-live" hidden></dl>
-        <a id="inventory-link" href="/devices"
-          >Open in inventory <span aria-hidden="true">↗</span></a
-        >
       </div>
     </aside>
   </div>
