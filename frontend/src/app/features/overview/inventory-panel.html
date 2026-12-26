@@ -1,0 +1,97 @@
+<section aria-labelledby="trust-title" class="overview-panel">
+  <header>
+    <h2 id="trust-title">Device trust</h2>
+    <a routerLink="/devices">Inventory <span aria-hidden="true">→</span></a>
+  </header>
+  @if (inventory(); as data) {
+    <div class="distribution">
+      <div class="ring" aria-hidden="true">
+        <svg viewBox="0 0 120 120">
+          <circle cx="60" cy="60" r="52" stroke="var(--border)" />
+          @for (segment of data.trust; track segment.level) {
+            @if (segment.value) {
+              <circle
+                cx="60"
+                cy="60"
+                r="52"
+                pathLength="100"
+                [class]="segment.level"
+                [attr.stroke-dasharray]="segment.percent + ' 100'"
+                [attr.stroke-dashoffset]="-segment.offset"
+              />
+            }
+          }
+        </svg>
+        <div>
+          <strong>{{ data.counts.total }}</strong><span>Devices</span>
+        </div>
+      </div>
+      <div class="breakdown">
+        @for (segment of data.trust; track segment.level) {
+          <a routerLink="/devices" [queryParams]="{ trust: segment.level }" [class]="segment.level">
+            <i aria-hidden="true"></i>{{ segment.level }} <strong>{{ segment.value }}</strong>
+          </a>
+        }
+      </div>
+    </div>
+    <footer>
+      <span>Recorded offline</span
+      ><a routerLink="/devices" [queryParams]="{ status: 'offline' }"
+        >{{ data.counts.offline }} {{ data.counts.offline === 1 ? 'device' : 'devices' }}
+        <span aria-hidden="true">→</span></a
+      >
+    </footer>
+  } @else {
+    <p class="empty">{{ loading() ? 'Loading inventory…' : 'Inventory unavailable' }}</p>
+  }
+</section>
+<section class="overview-panel" aria-labelledby="discovery-title">
+  <header>
+    <h2 id="discovery-title">Discovery</h2>
+    <a routerLink="/discovery">Details <span aria-hidden="true">→</span></a>
+  </header>
+  @if (interfaces(); as rows) {
+    <ul>
+      @for (item of rows; track item.interface) {
+        <li>
+          <div class="interface">
+            <strong>{{ item.interface }}</strong>
+            @if (item.consecutive_failures) {
+              <span class="failed">Scan failed</span>
+            } @else if (item.last_attempt_at) {
+              <span class="completed">Completed</span>
+            } @else {
+              <span>Pending</span>
+            }
+          </div>
+          <p>
+            @if (item.last_attempt_at; as at) {
+              <time [attr.datetime]="at" [title]="at">{{ at | timeAgo }}</time>
+              @if (item.consecutive_failures) {
+                · {{ item.consecutive_failures }} consecutive
+                {{ item.consecutive_failures === 1 ? 'failure' : 'failures' }}
+              } @else if (item.last_summary; as summary) {
+                · {{ summary.hosts_seen }} {{ summary.hosts_seen === 1 ? 'host' : 'hosts' }} seen
+              }
+            } @else {
+              Waiting for first scan
+            }
+          </p>
+        </li>
+      } @empty {
+        <li>No discovery interfaces reported.</li>
+      }
+    </ul>
+  } @else {
+    <p class="empty">{{ loading() ? 'Loading discovery…' : 'Discovery unavailable' }}</p>
+  }
+  <a class="topology" routerLink="/topology">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="5" r="2" />
+      <circle cx="5" cy="18" r="2" />
+      <circle cx="19" cy="18" r="2" />
+      <path d="M12 7v5m-7 4v-4h14v4" />
+    </svg>
+    Open network topology <span aria-hidden="true">→</span>
+  </a>
+</section>

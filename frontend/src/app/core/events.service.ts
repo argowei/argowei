@@ -18,8 +18,9 @@ export type EventPosition = { before: string } | { after: string } | null;
 export class EventsService {
   private readonly http = inject(HttpClient);
 
-  list(filter: EventFilter, position: EventPosition = null): Observable<EventPage> {
+  list(filter: EventFilter, position: EventPosition = null, limit?: number): Observable<EventPage> {
     let params = new HttpParams();
+    if (limit !== undefined) params = params.set('limit', limit);
     for (const key of ['device', 'type', 'severity'] as const) {
       if (filter[key]) params = params.set(key, filter[key]);
     }

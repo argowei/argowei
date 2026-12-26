@@ -1,0 +1,139 @@
+.distribution {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(7.7rem, 1.1fr);
+  gap: clamp(0.65rem, 1.8vw, 2.1rem);
+  margin: 1.05rem 0;
+}
+.ring {
+  display: grid;
+  width: 100%;
+  max-width: 10rem;
+  justify-self: center;
+  text-align: center;
+}
+.ring div,
+.ring svg {
+  grid-area: 1/1;
+  align-self: center;
+}
+.ring svg {
+  width: 100%;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke-width: 11;
+}
+.ring circle[class] {
+  stroke: var(--tone);
+}
+.ring strong {
+  display: block;
+  font-size: clamp(1.45rem, 2.6vw, 2.15rem);
+  line-height: 1.15;
+  letter-spacing: -0.05em;
+}
+.ring span {
+  font-size: 0.77rem;
+}
+.trusted {
+  --tone: #739eff;
+}
+.normal {
+  --tone: var(--live);
+}
+.restricted {
+  --tone: #af9cfa;
+}
+.unknown {
+  --tone: var(--warn);
+}
+.suspicious {
+  --tone: var(--danger);
+}
+.breakdown a,
+.interface,
+footer,
+.topology {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.breakdown a {
+  text-transform: capitalize;
+  color: var(--muted);
+  border-radius: 6px;
+  min-height: 33px;
+  padding: 0.32rem;
+  font-size: 0.83rem;
+}
+.breakdown i {
+  width: 9px;
+  height: 9px;
+  background: var(--tone);
+  border-radius: 50%;
+}
+.breakdown strong {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.breakdown a:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+footer {
+  border-top: 1px solid var(--border);
+  padding-top: 0.85rem;
+  font-size: 0.81rem;
+}
+.interface span {
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+.interface span::before {
+  content: '';
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 0.4rem;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.completed {
+  color: var(--live);
+}
+.failed {
+  color: var(--warn);
+}
+li p {
+  font-size: 0.81rem;
+  margin: 0.4rem 0 0;
+}
+.topology {
+  border-radius: 0.6rem;
+  border: 1px solid var(--border);
+  padding: 0.8rem;
+  font-size: 0.83rem;
+  margin-top: 0.5rem;
+  color: var(--text);
+}
+.topology:hover {
+  background: var(--bg-hover);
+}
+.topology span {
+  margin-left: auto;
+}
+.topology svg {
+  color: var(--accent);
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+}
+@media (max-width: 780px) {
+  .breakdown a {
+    min-height: 40px;
+  }
+}

@@ -9,7 +9,7 @@ import {
 export interface DeviceFilter {
   query: string;
   status: 'all' | 'online' | 'offline';
-  trust: TrustLevel | 'all';
+  trust: TrustLevel | 'all' | 'review';
   type: DeviceType | 'all';
   /** A group id, or `'all'`. */
   group: number | 'all';
@@ -36,6 +36,19 @@ export function isFiltering(filter: DeviceFilter): boolean {
   );
 }
 
+export function needsReview(device: Device): boolean {
+  return device.trust_level === 'unknown' || device.trust_level === 'suspicious';
+}
+
+/** Only accept the two public facets linked from the overview. */
+export function inventoryFacets(status: string | null, trust: string | null): DeviceFilter {
+  return {
+    ...NO_FILTER,
+    status: status === 'online' || status === 'offline' ? status : 'all',
+    trust: trust === 'review' ? trust : (TRUST_LEVELS.find((level) => level === trust) ?? 'all'),
+  };
+}
+
 /** Words typed into the search box must all match somewhere on the device. */
 function searchText(device: Device): string {
   return [
@@ -57,7 +70,9 @@ export function filterDevices(devices: Device[], filter: DeviceFilter): Device[]
   return devices.filter((device) => {
     if (filter.status === 'online' && !device.is_online) return false;
     if (filter.status === 'offline' && device.is_online) return false;
-    if (filter.trust !== 'all' && device.trust_level !== filter.trust) return false;
+    if (filter.trust === 'review') {
+      if (!needsReview(device)) return false;
+    } else if (filter.trust !== 'all' && device.trust_level !== filter.trust) return false;
     if (filter.type !== 'all' && device.device_type !== filter.type) return false;
     if (typeof filter.group === 'number' && device.group_id !== filter.group) return false;
 

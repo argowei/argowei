@@ -1,5 +1,5 @@
 import { device } from '../../testing';
-import { NEW_DEVICE_WINDOW_MS, countDevices } from './device-summary';
+import { NEW_DEVICE_WINDOW_MS, countDevices } from './device-counts';
 
 const FIRST_SEEN = '2026-01-01T10:00:00Z';
 const SEEN_AT = Date.parse(FIRST_SEEN);
@@ -31,6 +31,7 @@ describe('countDevices', () => {
 
   it('counts a device as new only inside the window', () => {
     const devices = [device({ id: 1, first_seen: FIRST_SEEN })];
+    expect(countDevices(devices, SEEN_AT - 1).recentlyAdded).toBe(0);
     // At the boundary the device is still new; one millisecond later it is not.
     expect(countDevices(devices, SEEN_AT + NEW_DEVICE_WINDOW_MS).recentlyAdded).toBe(1);
     expect(countDevices(devices, SEEN_AT + NEW_DEVICE_WINDOW_MS + 1).recentlyAdded).toBe(0);

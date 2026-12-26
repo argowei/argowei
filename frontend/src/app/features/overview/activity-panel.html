@@ -1,0 +1,166 @@
+<section aria-labelledby="activity-title" class="overview-panel">
+  <header>
+    <h2 id="activity-title">Event activity</h2>
+    <div class="range" role="group" aria-label="Activity period">
+      <button
+        type="button"
+        [attr.aria-pressed]="period() === '24h'"
+        (click)="periodChange.emit('24h')"
+      >
+        24h
+      </button>
+      <button
+        type="button"
+        [attr.aria-pressed]="period() === '7d'"
+        (click)="periodChange.emit('7d')"
+      >
+        7d
+      </button>
+    </div>
+  </header>
+  @if (data(); as d) {
+    @if (d.partial) {
+      <p class="partial" role="status">
+        Partial results · Showing {{ d.events.length }} events from the first page.
+        <a routerLink="/events">Browse the timeline</a>
+      </p>
+    }
+    <div class="legend">
+      <span
+        ><i class="info"></i>Info <b>{{ d.totals.info }}</b></span
+      >
+      <span
+        ><i class="warning"></i>Warning <b>{{ d.totals.warning }}</b></span
+      >
+      <span
+        ><i class="critical"></i>Critical <b>{{ d.totals.critical }}</b></span
+      >
+    </div>
+    @if (d.events.length) {
+      <div
+        class="graph"
+        role="group"
+        aria-label="Recorded events by interval. Select a bar to inspect its events."
+      >
+        <div class="axis" aria-hidden="true">
+          <span>{{ d.ceiling }}</span><span>{{ d.ceiling / 2 }}</span
+          ><span>0</span>
+        </div>
+        <div class="plot">
+          @for (bucket of d.buckets; track $index; let i = $index) {
+            <button
+              type="button"
+              class="interval"
+              [attr.aria-label]="
+                (bucket.start | date: 'MMM d, HH:mm Z') +
+                ' to ' +
+                (bucket.end | date: 'MMM d, HH:mm Z') +
+                ', ' +
+                bucket.info +
+                ' info, ' +
+                bucket.warning +
+                ' warning, ' +
+                bucket.critical +
+                ' critical'
+              "
+              [attr.aria-pressed]="i === selection()"
+              [disabled]="loading()"
+              (mouseenter)="hover.set(i)"
+              (mouseleave)="hover.set(null)"
+              (focus)="hover.set(i)"
+              (blur)="hover.set(null)"
+              (click)="inspect(i)"
+            >
+              <span class="stack" [style.height.%]="(100 * bucket.events.length) / d.ceiling">
+                @if (bucket.critical) {
+                  <i class="critical" [style.flex]="bucket.critical"></i>
+                }
+                @if (bucket.warning) {
+                  <i class="warning" [style.flex]="bucket.warning"></i>
+                }
+                @if (bucket.info) {
+                  <i class="info" [style.flex]="bucket.info"></i>
+                }
+              </span>
+            </button>
+          }
+        </div>
+        <div class="ticks" aria-hidden="true">
+          @if (period() === '24h') {
+            <span>24h ago</span><span>18h</span><span>12h</span><span>6h</span>
+          } @else {
+            <span>7d ago</span><span>6d</span><span>5d</span><span>4d</span><span>3d</span
+            ><span>2d</span><span>1d</span>
+          }
+          <span>{{ selection() === null ? 'Now' : 'End' }}</span>
+        </div>
+      </div>
+      <div class="readout">
+        @if (focusedBucket(); as b) {
+          <span>{{ b.start | date: 'MMM d, HH:mm' }} – {{ b.end | date: 'MMM d, HH:mm' }}</span>
+          <span>{{ b.info }} info · {{ b.warning }} warning · {{ b.critical }} critical</span>
+        } @else {
+          <span
+            >{{ d.events.length }} {{ d.events.length === 1 ? 'event' : 'events' }} ·
+            {{ period() === '24h' ? '2-hour' : '24-hour' }} intervals</span
+          >
+          <span>Select a bar to inspect</span>
+        }
+      </div>
+    } @else {
+      <p class="empty">No events recorded in this period.</p>
+    }
+  } @else {
+    <p class="empty">{{ loading() ? 'Loading activity…' : 'Timeline unavailable' }}</p>
+  }
+</section>
+<section class="overview-panel changes" aria-labelledby="recent-title">
+  <header>
+    <h2 id="recent-title">{{ selected() ? 'Selected interval' : 'Latest changes' }}</h2>
+    @if (selected()) {
+      <button type="button" class="secondary" (click)="resumeUpdates.emit()">
+        Clear &amp; resume
+      </button>
+    } @else {
+      <a routerLink="/events">View timeline <span aria-hidden="true">→</span></a>
+    }
+  </header>
+  @if (selected(); as b) {
+    <p class="period" role="status">
+      {{ b.start | date: 'MMM d, HH:mm Z' }} – {{ b.end | date: 'MMM d, HH:mm Z' }} ·
+      {{ b.events.length }} returned
+    </p>
+  }
+  <ol>
+    @for (event of visibleEvents(); track event.id) {
+      <li>
+        <div class="event-mark" [class]="event.severity">
+          <span class="visually-hidden">{{ event.severity }}</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            @if (event.severity === 'info') {
+              <path d="M2 12h5l3-9 4 18 3-9h5" />
+            } @else {
+              <path d="M12 8v5m0 3h.01M10 4 2 18q-1 2 2 2h16q3 0 2-2L14 4q-2-3-4 0Z" />
+            }
+          </svg>
+        </div>
+        <div>
+          <strong>{{ label(event.type) }}</strong>
+          @if (event.device; as device) {
+            <a [routerLink]="['/devices', device.id]">{{ device.display_name }}</a>
+          }
+          <p>{{ describe(event) }}</p>
+        </div>
+        <time [attr.datetime]="event.occurred_at" [title]="event.occurred_at">{{
+          event.occurred_at | timeAgo
+        }}</time>
+      </li>
+    } @empty {
+      <li class="empty">
+        {{
+          data() ? 'No events to display.' : loading() ? 'Loading changes…' : 'Timeline unavailable'
+        }}
+      </li>
+    }
+  </ol>
+</section>

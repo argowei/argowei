@@ -1,22 +1,21 @@
 .workspace.signed-in {
-  --rail-width: 202px;
+  --rail-width: 216px;
   display: grid;
   grid-template-columns: var(--rail-width) minmax(0, 1fr);
   min-height: 100dvh;
 }
 .workspace.sidebar-collapsed {
-  --rail-width: 68px;
+  --rail-width: 72px;
 }
 .sidebar {
   position: sticky;
   top: 0;
   height: 100dvh;
-  min-width: 0;
   overflow: hidden auto;
   display: flex;
   flex-direction: column;
   gap: 18px;
-  padding: 14px 16px 12px;
+  padding: 18px 16px 16px;
   background: var(--sidebar);
   border-right: 1px solid var(--border);
 }
@@ -32,11 +31,10 @@
   gap: 8px;
   min-height: 44px;
   min-width: 0;
-  font-size: 1.05rem;
+  font-size: 1.15rem;
   font-weight: 720;
   letter-spacing: -0.025em;
   color: var(--text);
-  text-decoration: none;
 }
 .brand img {
   display: block;
@@ -74,14 +72,14 @@ nav a {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 9px 10px;
+  gap: 11px;
+  padding: 9px;
   min-height: 44px;
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--muted);
-  font-size: 0.85rem;
-  text-decoration: none;
+  font-size: 0.875rem;
+  font-weight: 500;
   white-space: nowrap;
 }
 nav a:hover {
@@ -89,9 +87,9 @@ nav a:hover {
   color: var(--text);
 }
 nav a.active {
-  color: var(--text);
+  color: var(--accent-text);
   background: var(--accent-surface);
-  box-shadow: inset 3px 0 0 var(--accent);
+  border-color: #81adff20;
 }
 nav a.active svg {
   color: var(--accent);
@@ -108,9 +106,9 @@ nav a.active svg {
 }
 .badge {
   margin-left: auto;
-  padding: 0 5px;
-  background: var(--warn);
-  color: var(--bg);
+  padding: 2px 6px;
+  background: #efb55e24;
+  color: var(--warn);
   border-radius: 9px;
   font-size: 0.71rem;
   font-weight: 750;
@@ -122,7 +120,7 @@ nav a.active svg {
   justify-content: space-between;
   gap: 8px;
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: 16px;
   border-top: 1px solid var(--border);
 }
 .session {
@@ -196,7 +194,7 @@ main {
   min-width: 0;
   max-width: 1920px;
   margin-inline: auto;
-  padding: 29px clamp(15px, 3vw, 42px) 40px;
+  padding: 28px clamp(14px, 2.6vw, 44px) 40px;
 }
 .mobile-header {
   display: none;
