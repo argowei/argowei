@@ -43,6 +43,8 @@ with an unknown prediction. [Replay semantics](PRESENCE-REPLAY.md#replay-semanti
   time as a share of known online time and false-online time as a share of
   known offline time. Show time with an unknown prediction separately and
   leave a rate undefined when its reference denominator is zero.
+  Run [replay with `--rates`](PRESENCE-REPLAY.md#time-weighted-rates) on a
+  separate input for each class to keep the pooled totals class-specific.
 - Report outcome counts beside detection delays and keep exact delays
   separate from bounded delays. Include per-device results so a long or
   frequently repeated trace cannot hide a different result on another device.
