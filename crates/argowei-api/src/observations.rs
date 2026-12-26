@@ -46,7 +46,8 @@ impl ObservationCache {
 struct Kernel {
     checked_at: Option<DateTime<Utc>>,
     neighbors: Option<Vec<Neighbor>>,
-    gateways: Vec<Gateway>,
+    ipv4_default_routes: Option<Vec<Gateway>>,
+    ipv6_default_routes: Option<Vec<Gateway>>,
     sockets: Option<Vec<Socket>>,
     interfaces: Vec<Interface>,
 }
@@ -159,7 +160,8 @@ impl Kernel {
         Self {
             checked_at: neighbors.as_ref().map(|_| Utc::now()),
             neighbors,
-            gateways: v4.into_iter().chain(v6).flatten().collect(),
+            ipv4_default_routes: v4,
+            ipv6_default_routes: v6,
             sockets: addresses.as_ref().and(sockets).and_then(|bytes| {
                 let output = String::from_utf8(bytes).ok()?;
                 output.lines().map(Socket::parse).collect()
@@ -236,8 +238,19 @@ struct InterfaceEvidence {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ObservationSources {
+    neighbor_cache: bool,
+    ipv4_default_routes: bool,
+    ipv6_default_routes: bool,
+    /// Requires both the local address list and parsed socket output.
+    tcp_sessions: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ObservationSnapshot {
     checked_at: Option<DateTime<Utc>>,
+    sources: ObservationSources,
     interfaces: Vec<InterfaceEvidence>,
 }
 
@@ -269,8 +282,10 @@ fn correlate(
     }
     let counts = kernel.session_counts();
     let gateways: BTreeSet<_> = kernel
-        .gateways
+        .ipv4_default_routes
         .iter()
+        .chain(&kernel.ipv6_default_routes)
+        .flatten()
         .filter_map(|row| Some((row.dev.as_deref()?, row.gateway?.to_canonical())))
         .collect();
     let mut known = BTreeMap::new();
@@ -320,6 +335,12 @@ fn correlate(
     }
     ObservationSnapshot {
         checked_at: kernel.checked_at,
+        sources: ObservationSources {
+            neighbor_cache: kernel.neighbors.is_some(),
+            ipv4_default_routes: kernel.ipv4_default_routes.is_some(),
+            ipv6_default_routes: kernel.ipv6_default_routes.is_some(),
+            tcp_sessions: counts.is_some(),
+        },
         interfaces: scoped
             .into_iter()
             .map(|(name, devices)| InterfaceEvidence { name, devices })
@@ -401,8 +422,11 @@ mod tests {
                 ]))
                 .unwrap(),
             ),
-            gateways: serde_json::from_value(json!([{"dev":"lan0","gateway":"192.0.2.1"}]))
-                .unwrap(),
+            ipv4_default_routes: serde_json::from_value(
+                json!([{"dev":"lan0","gateway":"192.0.2.1"}]),
+            )
+            .unwrap(),
+            ipv6_default_routes: None,
             sockets: Some(vec![Socket::parse(
                 "0 0 [::ffff:192.0.2.20]:50000 192.0.2.1:443",
             )
@@ -424,6 +448,8 @@ mod tests {
             &kernel,
         );
         let lan0 = &snapshot.interfaces[0].devices;
+        assert!(snapshot.sources.ipv4_default_routes);
+        assert!(!snapshot.sources.ipv6_default_routes);
         assert!(lan0[&1].gateway);
         assert_eq!(lan0[&1].tcp_sessions, Some(1));
         assert!(lan0[&3].mapping_changed);
@@ -432,6 +458,74 @@ mod tests {
         assert!(!snapshot.interfaces[1].devices[&2].gateway);
         assert_eq!(snapshot.interfaces[1].devices[&2].tcp_sessions, Some(0));
         assert!(!lan0.contains_key(&4));
+    }
+
+    #[test]
+    fn unavailable_routes_do_not_erase_a_successful_empty_socket_read() {
+        let kernel = Kernel {
+            checked_at: Some(Utc::now()),
+            neighbors: Some(vec![]),
+            sockets: Some(vec![]),
+            ..Kernel::default()
+        };
+        let snapshot = correlate(
+            vec!["lan0".into()],
+            vec![stored(1, "lan0", "192.0.2.1", "02:00:00:00:00:01")],
+            &kernel,
+        );
+        assert_eq!(snapshot.interfaces[0].devices[&1].tcp_sessions, Some(0));
+        assert_eq!(
+            serde_json::to_value(snapshot).unwrap()["sources"],
+            json!({
+                "neighborCache": true,
+                "ipv4DefaultRoutes": false,
+                "ipv6DefaultRoutes": false,
+                "tcpSessions": true
+            })
+        );
+    }
+
+    #[test]
+    fn empty_route_tables_are_available_even_when_session_counts_are_missing() {
+        let kernel = Kernel {
+            checked_at: Some(Utc::now()),
+            neighbors: Some(vec![]),
+            ipv4_default_routes: Some(vec![]),
+            ipv6_default_routes: Some(vec![]),
+            ..Kernel::default()
+        };
+        let snapshot = correlate(
+            vec!["lan0".into()],
+            vec![stored(1, "lan0", "192.0.2.1", "02:00:00:00:00:01")],
+            &kernel,
+        );
+        assert!(snapshot.sources.ipv4_default_routes && snapshot.sources.ipv6_default_routes);
+        assert!(!snapshot.sources.tcp_sessions);
+        assert_eq!(snapshot.interfaces[0].devices[&1].tcp_sessions, None);
+    }
+
+    #[test]
+    fn ipv6_gateway_evidence_survives_an_ipv4_route_failure() {
+        let mac = "02:00:00:00:00:01";
+        let kernel = Kernel {
+            checked_at: Some(Utc::now()),
+            neighbors: serde_json::from_value(json!([
+                {"dev":"lan0","dst":"fe80::1","lladdr":mac,"state":["STALE"]}
+            ]))
+            .unwrap(),
+            ipv6_default_routes: serde_json::from_value(json!([
+                {"dev":"lan0","gateway":"fe80::1"}
+            ]))
+            .unwrap(),
+            ..Kernel::default()
+        };
+        let snapshot = correlate(
+            vec!["lan0".into()],
+            vec![stored(1, "lan0", "fe80::1", mac)],
+            &kernel,
+        );
+        assert!(!snapshot.sources.ipv4_default_routes && snapshot.sources.ipv6_default_routes);
+        assert!(snapshot.interfaces[0].devices[&1].gateway);
     }
 
     #[test]
@@ -445,5 +539,7 @@ mod tests {
         assert!(evidence.last_seen.is_some());
         assert!(!evidence.gateway && evidence.states.is_empty() && evidence.tcp_sessions.is_none());
         assert!(snapshot.checked_at.is_none());
+        assert!(!snapshot.sources.neighbor_cache);
+        assert!(!snapshot.sources.tcp_sessions);
     }
 }

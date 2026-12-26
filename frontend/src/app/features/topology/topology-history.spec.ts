@@ -4,7 +4,7 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { NavigationEnd, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { filter, firstValueFrom, of } from 'rxjs';
+import { BehaviorSubject, filter, firstValueFrom, of } from 'rxjs';
 
 import * as graph from '../../../../public/topology-graph.js';
 import { AuthService } from '../../core/auth.service';
@@ -42,10 +42,11 @@ describe('Topology history', () => {
       {
         name: 'lab',
         devices: Object.fromEntries(
-          devices.map(({ id }) => [id, { states: [], tcpSessions: null }]),
+          devices.map(({ id }) => [id, { states: ['STALE'], tcpSessions: 0 }]),
         ),
       },
     ];
+    const feed = new BehaviorSubject({ state: 'live', snapshot: { interfaces }, notice: '' });
     TestBed.configureTestingModule({
       providers: [
         ...providePageTesting(),
@@ -54,7 +55,7 @@ describe('Topology history', () => {
         { provide: DevicesService, useValue: { list: () => of(devices) } },
         {
           provide: ObservationsService,
-          useValue: { watch: () => of({ state: 'live', snapshot: { interfaces } }) },
+          useValue: { watch: () => feed },
         },
       ],
     });
@@ -88,6 +89,7 @@ describe('Topology history', () => {
     const open = () => navigate(() => find('#inventory-link').click());
     const back = () => navigate(() => location.back());
     return {
+      feed,
       viewport,
       devices,
       location,
@@ -102,6 +104,23 @@ describe('Topology history', () => {
       navigate,
     };
   }
+
+  it('keeps the selected peer as a source drops out and recovers', async () => {
+    const { feed, find, link } = await render();
+    find('#peers li:nth-child(2) button').click();
+    await vi.waitFor(() => expect(link()).toBe('/devices/2'));
+    const live = feed.value;
+    feed.next({ ...live, notice: 'IPv6 default routes unavailable' });
+    expect(find('#live-status').textContent).toBe('Partial');
+    expect(find('#observation-notice').textContent).toBe('IPv6 default routes unavailable');
+    expect(find('#device-live').hidden).toBe(false);
+    expect(find('#device-live').textContent).toContain('STALE');
+    expect(link()).toBe('/devices/2');
+    feed.next(live);
+    expect(find('#live-status').textContent).toBe('Live');
+    expect(find('#observation-notice').textContent).toBe('');
+    expect(link()).toBe('/devices/2');
+  });
 
   it('restores a filtered selection on Back without serializing the search', async () => {
     const { find, search, scope, location, link, open, back } = await render();

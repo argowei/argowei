@@ -637,6 +637,24 @@ neighbor and whose local address is assigned to the observation interface.
 This association does not identify the path taken by the socket. A
 stale cache entry does not confirm that a device is online.
 
+`GET /api/observations` reports which inputs the server could read and
+decode in `sources`. An empty table counts as a successful read.
+
+| Field | Required input |
+|---|---|
+| `neighborCache` | Neighbor table |
+| `ipv4DefaultRoutes` | IPv4 default routes |
+| `ipv6DefaultRoutes` | IPv6 default routes |
+| `tcpSessions` | Local interface addresses and established TCP sockets |
+
+Without a neighbor snapshot, `checkedAt` is null and only recorded
+discovery is available. Otherwise, Devices and Topology mark the feed
+**Partial** when a route family or TCP counts are unavailable. A gateway
+observed in the other family remains visible. A false `gateway` flag
+cannot rule out a route in a missing table. A device's `tcpSessions` is
+null if either the neighbor cache or the TCP inputs are unavailable.
+Zero means the server found no matching sessions in the available data.
+
 The response contains evidence for inventory devices, not raw socket
 endpoints or unknown neighbors. When iproute2 or a live source is
 unavailable, the dashboard can still show recorded discovery. The static

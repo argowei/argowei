@@ -96,8 +96,14 @@ app-topology .topology-view {
   #live-status[data-state='live'] {
     color: var(--live);
   }
-  #live-status[data-state='offline'] {
+  #live-status[data-state='offline'],
+  #live-status[data-state='partial'],
+  #observation-notice {
     color: var(--gateway);
+  }
+  #observation-notice:not(:empty) {
+    padding: 0 16px 12px;
+    font-size: 0.8rem;
   }
   .control,
   .zoom button {
