@@ -63,6 +63,28 @@ pub struct Assessment {
     pub gaps: Vec<Gap>,
 }
 
+/// The scorer only needs these facts, even when the source is a full diff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PortEvidence {
+    Unavailable,
+    TargetChanged,
+    Compared { opened: usize, uncompared: usize },
+}
+
+impl From<Option<&ScanDiff>> for PortEvidence {
+    fn from(comparison: Option<&ScanDiff>) -> Self {
+        match comparison {
+            None => Self::Unavailable,
+            Some(diff) if diff.address_changed.is_some() => Self::TargetChanged,
+            Some(diff) => Self::Compared {
+                opened: diff.opened.len(),
+                uncompared: diff.not_comparable.len(),
+            },
+        }
+    }
+}
+
 /// Score a snapshot in stable rule order. Pass the OUI result for a valid
 /// device address, or None if the address or lookup was unavailable. Supply
 /// only the current comparison of two successful scans of this device.
@@ -71,7 +93,7 @@ pub struct Assessment {
 pub fn score(
     trust: TrustLevel,
     mac: Option<MacInfo<'_>>,
-    comparison: Option<&ScanDiff>,
+    comparison: impl Into<PortEvidence>,
     weights: Weights,
 ) -> Assessment {
     let mut contributions = Vec::new();
@@ -95,14 +117,14 @@ pub fn score(
         }
         Some(_) => {}
     }
-    match comparison {
-        None => gaps.push(Gap::NoScanComparison),
-        Some(diff) if diff.address_changed.is_some() => gaps.push(Gap::TargetChanged),
-        Some(diff) => {
-            if !diff.not_comparable.is_empty() {
+    match comparison.into() {
+        PortEvidence::Unavailable => gaps.push(Gap::NoScanComparison),
+        PortEvidence::TargetChanged => gaps.push(Gap::TargetChanged),
+        PortEvidence::Compared { opened, uncompared } => {
+            if uncompared > 0 {
                 gaps.push(Gap::UncomparedPorts);
             }
-            if !diff.opened.is_empty() {
+            if opened > 0 {
                 add(Signal::NewOpenPort, i16::from(weights.new_open_port));
             }
         }

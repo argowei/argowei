@@ -195,6 +195,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/devices", get(list_devices))
         .route("/api/devices/:id", get(get_device).patch(update_device))
+        .route("/api/devices/:id/risk", get(crate::risk::current))
 }
 
 async fn list_devices(

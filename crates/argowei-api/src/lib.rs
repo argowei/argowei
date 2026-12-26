@@ -23,6 +23,7 @@ pub mod names;
 mod observations;
 pub mod presence;
 pub mod retention;
+mod risk;
 pub mod routes;
 pub mod scans;
 pub mod state;

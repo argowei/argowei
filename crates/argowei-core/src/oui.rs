@@ -99,6 +99,26 @@ pub fn lookup(mac: &str) -> MacInfo<'static> {
     TABLE.get_or_init(|| OuiTable::parse(EMBEDDED)).lookup(mac)
 }
 
+/// A nonzero unicast address in the colon-separated form used by discovery.
+/// Check before interpreting a missing registry match as an unknown vendor.
+pub fn is_unicast_mac(mac: &str) -> bool {
+    let mut octets = [0; 6];
+    let mut parts = mac.split(':');
+    for octet in &mut octets {
+        let Some(part) = parts
+            .next()
+            .filter(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        else {
+            return false;
+        };
+        let Ok(value) = u8::from_str_radix(part, 16) else {
+            return false;
+        };
+        *octet = value;
+    }
+    parts.next().is_none() && octets[0] & 1 == 0 && octets != [0; 6]
+}
+
 fn parse_mac(mac: &str) -> Option<[u8; 6]> {
     let hex: Vec<u8> = mac
         .trim_ascii()

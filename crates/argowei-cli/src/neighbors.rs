@@ -6,6 +6,7 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use argowei_core::oui::is_unicast_mac;
 use serde::{Deserialize, Serialize};
 
 const MAX_SNAPSHOT_BYTES: u64 = 8 * 1024 * 1024;
@@ -118,24 +119,6 @@ fn read_snapshot(input: impl Read) -> Result<Vec<Observation>, Box<dyn Error>> {
     observations.sort_unstable();
     observations.dedup();
     Ok(observations)
-}
-
-fn is_unicast_mac(mac: &str) -> bool {
-    let mut octets = [0; 6];
-    let mut parts = mac.split(':');
-    for octet in &mut octets {
-        let Some(part) = parts
-            .next()
-            .filter(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        else {
-            return false;
-        };
-        let Ok(value) = u8::from_str_radix(part, 16) else {
-            return false;
-        };
-        *octet = value;
-    }
-    parts.next().is_none() && octets[0] & 1 == 0 && octets != [0; 6]
 }
 
 type Mappings<'a> = BTreeMap<(&'a str, IpAddr), BTreeSet<&'a str>>;
