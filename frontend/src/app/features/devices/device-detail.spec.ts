@@ -411,6 +411,36 @@ describe('DeviceDetail', () => {
     expect(r.fixture.componentInstance.canLeave()).toBe(true);
   });
 
+  it('round-trips only public inventory filters without reloading the same device', async () => {
+    TestBed.inject(Router).resetConfig([routes.find((route) => route.path === 'devices/:id')!]);
+    const harness = await RouterTestingHarness.create('/devices/7?trust=review&query=private');
+    http.expectOne('/api/groups').flush(groups);
+    http.expectOne('/api/devices/7').flush(stored);
+    harness.detectChanges();
+    const back = () => harness.routeNativeElement!.querySelector('a')!;
+    expect(back().textContent).toContain('Needs review');
+    expect(back().getAttribute('href')).toBe('/devices?trust=review');
+    await harness.navigateByUrl('/devices/7?trust=unknown&status=offline&group=4');
+    expect(back().getAttribute('href')).toBe('/devices?status=offline&trust=unknown');
+    await harness.navigateByUrl('/devices/7?trust=bad&returnUrl=https%3A%2F%2Fexample.invalid');
+    expect(back().textContent).toContain('All devices');
+    expect(back().getAttribute('href')).toBe('/devices');
+    http.expectNone('/api/devices/7');
+  });
+
+  it('keeps the filtered return path when the device is no longer available', async () => {
+    TestBed.inject(Router).resetConfig([routes.find((route) => route.path === 'devices/:id')!]);
+    const harness = await RouterTestingHarness.create('/devices/7?status=online');
+    http.expectOne('/api/groups').flush(groups);
+    http.expectOne('/api/devices/7').flush({}, { status: 404, statusText: 'Not Found' });
+    harness.detectChanges();
+    const links = harness.routeNativeElement!.querySelectorAll('a');
+    expect([...links].map((link) => link.getAttribute('href'))).toEqual([
+      '/devices?status=online',
+      '/devices?status=online',
+    ]);
+  });
+
   it('locks the editor through a delayed route load after discard', async () => {
     const router = TestBed.inject(Router);
     const destination = new Subject<typeof Destination>();

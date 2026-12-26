@@ -1,5 +1,14 @@
+import { convertToParamMap } from '@angular/router';
+
 import { device } from '../../testing';
-import { NO_FILTER, filterDevices, isFiltering, sortDevices } from './device-filter';
+import {
+  NO_FILTER,
+  filterDevices,
+  inventoryFacets,
+  inventoryQuery,
+  isFiltering,
+  sortDevices,
+} from './device-filter';
 
 const printer = device({
   id: 1,
@@ -44,6 +53,27 @@ const tv = device({
 const all = [printer, phone, tv];
 
 const ids = (list: { id: number }[]) => list.map((d) => d.id);
+
+describe('inventory links', () => {
+  it('only carries status and trust, never search text, group or type', () => {
+    const filter = inventoryFacets(
+      convertToParamMap({ status: 'offline', trust: 'review', q: 'private' }),
+    );
+    expect(inventoryQuery({ ...filter, query: 'private', type: 'printer', group: 4 })).toEqual({
+      status: 'offline',
+      trust: 'review',
+    });
+    expect(inventoryQuery(NO_FILTER)).toEqual({});
+  });
+
+  it('drops ambiguous and invalid values without removing a valid companion', () => {
+    const parse = (status: string | string[], trust: string | string[]) =>
+      inventoryQuery(inventoryFacets(convertToParamMap({ status, trust })));
+    expect(parse(['online', 'offline'], 'restricted')).toEqual({ trust: 'restricted' });
+    expect(parse('online', ['unknown', 'review'])).toEqual({ status: 'online' });
+    expect(parse('arbitrary', 'unrecognized')).toEqual({});
+  });
+});
 
 describe('filterDevices', () => {
   it('returns everything without a filter', () => {

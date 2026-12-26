@@ -77,8 +77,21 @@ snapshot. The navigation alert count refreshes independently. **Export report**
 saves inventory counts and activity for the entire displayed period, even
 when a single bar is selected. It requires both datasets and includes no
 device names, addresses, notes or event payloads. The separate inventory JSON
-export includes identifiers. Only the status and trust filters appear in the
-inventory URL.
+export includes identifiers.
+
+## Reviewing filtered devices
+
+**Needs review** selects devices whose trust level is unknown or suspicious.
+The inventory and its profile links carry the same status and trust filters.
+Use **Needs review** or **Filtered devices** above the profile to return to the
+current matching set. A saved trust change can remove the device from that
+set. The empty review message requires a successful inventory refresh and no
+additional filters.
+
+Only recognized, single values of `status` and `trust` pass through the links.
+Search text, group, type and sort order stay local to the list and reset when
+you leave it. Individual filter buttons remain available when the filter panel
+is collapsed. Use **Devices** in the sidebar to open the full inventory.
 
 ## ARP discovery
 

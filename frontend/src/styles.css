@@ -367,6 +367,59 @@ main .table-wrap thead th button {
   background: #3563cc66;
 }
 
+app-device-list .applied-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: -0.25rem 0 1rem;
+
+  .filter-chip,
+  .clear-all {
+    margin: 0;
+    min-height: 34px;
+    font-size: 0.8rem;
+  }
+  .filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    max-width: 100%;
+    padding: 0.35rem 0.55rem 0.35rem 0.7rem;
+    border: 1px solid var(--accent-border);
+    border-radius: 0.55rem;
+    background: var(--accent-surface);
+    color: var(--text);
+  }
+  .filter-chip:hover {
+    border-color: var(--accent);
+  }
+  .filter-label,
+  svg {
+    flex-shrink: 0;
+    color: var(--accent-text);
+    font-weight: 400;
+  }
+  .filter-value {
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .clear-all {
+    color: var(--accent);
+    border-color: transparent;
+  }
+  .clear-all:hover {
+    text-decoration: underline;
+  }
+
+  @media (max-width: 780px), (pointer: coarse) {
+    .filter-chip,
+    .clear-all {
+      min-height: 44px;
+    }
+  }
+}
+
 app-device-list .filter-toggle {
   display: none;
 }

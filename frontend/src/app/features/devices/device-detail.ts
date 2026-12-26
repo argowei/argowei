@@ -8,8 +8,9 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Observable, Subject, forkJoin, take, takeUntil, tap } from 'rxjs';
 
 import { describeApiError } from '../../core/api-error';
@@ -30,6 +31,7 @@ import { StatusIndicator } from '../../shared/status-indicator';
 import { TimeAgoPipe } from '../../shared/time-ago.pipe';
 import { AddressTable } from './address-table';
 import { DeviceChanges } from './device-changes';
+import { inventoryFacets, inventoryQuery } from './device-filter';
 import { DeviceScans } from './device-scans';
 import { NameSources } from './name-sources';
 import { TypeEvidence } from './type-evidence';
@@ -70,7 +72,9 @@ type Tab = (typeof TABS)[number]['id'];
   ],
   template: `
     <section class="page">
-      <p><a routerLink="/devices">← All devices</a></p>
+      <p>
+        <a routerLink="/devices" [queryParams]="backQuery()">← {{ backLabel() }}</a>
+      </p>
 
       @if (!signedIn()) {
         <p class="state" role="status">Session ended. <a href="/login">Sign in</a></p>
@@ -79,7 +83,7 @@ type Tab = (typeof TABS)[number]['id'];
       } @else if (loadError()) {
         <div class="state" role="alert">
           <p>{{ loadError() }}</p>
-          <a routerLink="/devices">Back to the device list</a>
+          <a routerLink="/devices" [queryParams]="backQuery()">Back to the device list</a>
         </div>
       } @else if (device(); as d) {
         <header class="head">
@@ -391,6 +395,13 @@ export class DeviceDetail {
   private readonly api = inject(DevicesService);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly params = toSignal(inject(ActivatedRoute).queryParamMap, { requireSync: true });
+  protected readonly backQuery = computed(() => inventoryQuery(inventoryFacets(this.params())));
+  protected readonly backLabel = computed(() => {
+    const { status, trust } = this.backQuery();
+    if (!status && trust === 'review') return 'Needs review';
+    return status || trust ? 'Filtered devices' : 'All devices';
+  });
   protected readonly signedIn = computed(() => this.auth.session()?.kind === 'authenticated');
   // Guards run before a lazy destination finishes loading.
   protected readonly navigating = computed(() => this.router.currentNavigation() !== null);
