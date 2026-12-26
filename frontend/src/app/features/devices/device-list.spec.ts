@@ -221,6 +221,66 @@ describe('DeviceList', () => {
     expect(names(r.el)).toEqual(['Office printer', 'Phone']);
   });
 
+  it('shows removable filters and links profiles with only the two public facets', async () => {
+    const r = await render();
+    const link = () => r.el.querySelector('tbody th a')!.getAttribute('href');
+    const chips = () => Array.from(r.el.querySelectorAll<HTMLButtonElement>('.filter-chip'));
+    type(r, '#search', 'Office');
+    choose(r, '#status', 'online');
+    choose(r, '#trust', 'normal');
+    choose(r, '#type', 'printer');
+    choose(r, '#group', '1');
+    expect(chips().map((button) => button.querySelector('.filter-value')!.textContent)).toEqual([
+      'Online',
+      'Normal',
+      'Printer',
+      'Unassigned',
+    ]);
+    expect(link()).toBe('/devices/2?status=online&trust=normal');
+    chips()[0].click();
+    r.fixture.detectChanges();
+    expect(document.activeElement).toBe(chips()[0]);
+    expect(link()).toBe('/devices/2?trust=normal');
+    expect(r.el.querySelector<HTMLInputElement>('#search')!.value).toBe('Office');
+    r.el.querySelector<HTMLButtonElement>('.clear-all')!.click();
+    r.fixture.detectChanges();
+    expect(chips()).toHaveLength(0);
+    expect(names(r.el)).toHaveLength(3);
+    expect(link()).toBe('/devices/2');
+  });
+
+  it('returns focus to the search field when the last desktop chip disappears', async () => {
+    const r = await render();
+    choose(r, '#trust', 'review');
+    const control = r.el.querySelector<HTMLButtonElement>('.filter-chip')!;
+    expect(control.textContent).toContain('Needs review');
+    expect(control.querySelector('.visually-hidden')?.textContent).toBe('Remove filter');
+    control.click();
+    r.fixture.detectChanges();
+    expect(document.activeElement).toBe(r.el.querySelector('#search'));
+    expect(r.el.querySelector('.applied-filters')).toBeNull();
+    expect(names(r.el)).toHaveLength(3);
+  });
+
+  it('only reports an empty review for a fresh inventory without additional filters', async () => {
+    const r = await render([tv, printer]);
+    choose(r, '#trust', 'review');
+    expect(r.el.textContent).toContain('No devices need review');
+    type(r, '#search', 'narrow');
+    expect(r.el.textContent).toContain('No device matches');
+    type(r, '#search', '');
+    choose(r, '#status', 'offline');
+    expect(r.el.textContent).not.toContain('No devices need review');
+    choose(r, '#status', 'all');
+    (r.fixture.componentInstance as unknown as { reload(): void }).reload();
+    await sleep();
+    r.http.expectOne('/api/groups').flush(groups);
+    r.http.expectOne('/api/devices').flush({}, { status: 503, statusText: 'Unavailable' });
+    r.fixture.detectChanges();
+    expect(r.el.querySelector('[role=alert]')!.textContent).toContain('last known data');
+    expect(r.el.textContent).not.toContain('No devices need review');
+  });
+
   it('says when nothing matches and clears the filters', async () => {
     const r = await render();
 

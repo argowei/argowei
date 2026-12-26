@@ -1,4 +1,13 @@
-import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  inject,
+  signal,
+  viewChild,
+  viewChildren,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { BehaviorSubject, Subject, catchError, forkJoin, map, merge, of, switchMap } from 'rxjs';
@@ -20,11 +29,14 @@ import { StatusIndicator } from '../../shared/status-indicator';
 import { TimeAgoPipe } from '../../shared/time-ago.pipe';
 import {
   DeviceFilter,
+  Facet,
   NO_FILTER,
   SortDirection,
   SortKey,
+  appliedFilters,
   filterDevices,
   inventoryFacets,
+  inventoryQuery,
   sortDevices,
 } from './device-filter';
 import { DeviceSummary } from './device-summary';
@@ -85,6 +97,7 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
         <div class="field grow">
           <label for="search">Search</label>
           <input
+            #search
             id="search"
             type="search"
             placeholder="Name, MAC, IP, vendor, group"
@@ -94,13 +107,14 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
         </div>
         <button
           type="button"
+          #filterToggle
           class="secondary filter-toggle"
           [attr.aria-expanded]="filtersOpen()"
           aria-controls="inventory-filters"
           (click)="filtersOpen.set(!filtersOpen())"
         >
           Filters
-          @if (activeFilters(); as count) {
+          @if (activeFilters().length; as count) {
             ({{ count }})
           }
         </button>
@@ -117,9 +131,7 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
             <label for="trust">Trust</label>
             <select id="trust" (change)="setTrust($event)">
               <option value="all" [selected]="filter().trust === 'all'">All</option>
-              <option value="review" [selected]="filter().trust === 'review'">
-                Unknown or suspicious
-              </option>
+              <option value="review" [selected]="filter().trust === 'review'">Needs review</option>
               @for (level of trustLevels; track level) {
                 <option [value]="level" [selected]="filter().trust === level">{{ level }}</option>
               }
@@ -150,6 +162,41 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
         </div>
       </form>
 
+      @if (activeFilters().length) {
+        <div class="applied-filters" role="group" aria-label="Applied filters">
+          @for (item of activeFilters(); track item.key) {
+            <button
+              #chip
+              type="button"
+              class="filter-chip"
+              (click)="removeFilter(item.key, $index)"
+            >
+              <span class="visually-hidden">Remove filter</span>
+              <span class="filter-label">{{ item.label }}</span>
+              <span class="filter-value">{{ item.value }}</span>
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M4 4l8 8m0-8-8 8"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </button>
+          }
+          @if (activeFilters().length > 1 && shown().length) {
+            <button type="button" class="secondary clear-all" (click)="clearFilters()">
+              Clear all
+            </button>
+          }
+        </div>
+      }
+
+      @if (error() && devices().length) {
+        <p class="banner warn" role="alert">
+          Could not refresh: {{ error() }} Showing the last known data.
+        </p>
+      }
       @if (loading()) {
         <p class="state" role="status">Loading devices…</p>
       } @else if (error() && !devices().length) {
@@ -167,16 +214,16 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
           </p>
         </div>
       } @else if (!shown().length) {
-        <div class="state">
-          <p>No device matches these filters.</p>
+        <div class="state" role="status">
+          @if (!error() && reviewOnly()) {
+            <p><strong>No devices need review.</strong></p>
+            <p class="muted">No device in the latest inventory has unknown or suspicious trust.</p>
+          } @else {
+            <p>No device matches these filters.</p>
+          }
           <button type="button" class="secondary" (click)="clearFilters()">Clear filters</button>
         </div>
       } @else {
-        @if (error()) {
-          <p class="banner warn" role="alert">
-            Could not refresh: {{ error() }} Showing the last known data.
-          </p>
-        }
         <div class="table-wrap">
           <div class="inventory-heading">
             <h2>Inventory</h2>
@@ -212,7 +259,9 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
               @for (device of shown(); track device.id) {
                 <tr>
                   <th scope="row" class="name">
-                    <a [routerLink]="['/devices', device.id]">{{ device.display_name }}</a>
+                    <a [routerLink]="['/devices', device.id]" [queryParams]="profileQuery()">{{
+                      device.display_name
+                    }}</a>
                     <span class="sub">{{ subtitle(device) }}</span>
                   </th>
                   <td class="col-live">
@@ -557,10 +606,17 @@ export class DeviceList {
   protected readonly error = signal<string | null>(null);
   protected readonly filter = signal<DeviceFilter>(NO_FILTER);
   protected readonly filtersOpen = signal(false);
-  protected readonly activeFilters = computed(() => {
-    const { status, trust, type, group } = this.filter();
-    return [status, trust, type, group].filter((value) => value !== 'all').length;
-  });
+  private readonly chips = viewChildren<ElementRef<HTMLButtonElement>>('chip');
+  private readonly search = viewChild.required<ElementRef<HTMLInputElement>>('search');
+  private readonly filterToggle = viewChild.required<ElementRef<HTMLButtonElement>>('filterToggle');
+  protected readonly activeFilters = computed(() => appliedFilters(this.filter(), this.groups()));
+  protected readonly profileQuery = computed(() => inventoryQuery(this.filter()));
+  protected readonly reviewOnly = computed(
+    () =>
+      this.filter().trust === 'review' &&
+      this.activeFilters().length === 1 &&
+      !this.filter().query.trim(),
+  );
   protected readonly sort = signal<{ key: SortKey; direction: SortDirection }>({
     key: 'last_seen',
     direction: 'desc',
@@ -605,7 +661,7 @@ export class DeviceList {
 
   constructor() {
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
-      const { status, trust } = inventoryFacets(params.get('status'), params.get('trust'));
+      const { status, trust } = inventoryFacets(params);
       this.filter.update((current) => ({ ...current, status, trust }));
     });
     this.observations
@@ -699,7 +755,23 @@ export class DeviceList {
     this.filter.update((f) => ({ ...f, group }));
   }
 
+  protected removeFilter(key: Facet, index: number): void {
+    // The activated button disappears. Keep focus on a surviving filter control.
+    const chips = this.chips();
+    const neighbor = chips[index + 1] ?? chips[index - 1];
+    if (neighbor) neighbor.nativeElement.focus();
+    else this.focusFilters();
+    this.setFacets({ ...this.filter(), [key]: 'all' });
+  }
+
+  private focusFilters(): void {
+    const toggle = this.filterToggle().nativeElement;
+    const target = toggle.getClientRects().length ? toggle : this.search().nativeElement;
+    target.focus();
+  }
+
   protected clearFilters(): void {
+    this.focusFilters();
     this.setFacets(NO_FILTER);
   }
 
@@ -709,10 +781,7 @@ export class DeviceList {
     this.filter.set(next);
     void this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: {
-        status: next.status === 'all' ? null : next.status,
-        trust: next.trust === 'all' ? null : next.trust,
-      },
+      queryParams: inventoryQuery(next),
       replaceUrl: true,
     });
   }

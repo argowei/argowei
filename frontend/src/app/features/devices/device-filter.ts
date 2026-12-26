@@ -1,3 +1,5 @@
+import type { ParamMap } from '@angular/router';
+
 import {
   DEVICE_TYPE_LABELS,
   Device,
@@ -5,6 +7,7 @@ import {
   TRUST_LEVELS,
   TrustLevel,
 } from '../../core/device.models';
+import type { GroupRef } from '../../core/group.models';
 
 export interface DeviceFilter {
   query: string;
@@ -40,13 +43,55 @@ export function needsReview(device: Device): boolean {
   return device.trust_level === 'unknown' || device.trust_level === 'suspicious';
 }
 
-/** Only accept the two public facets linked from the overview. */
-export function inventoryFacets(status: string | null, trust: string | null): DeviceFilter {
+/** These are the only fields shared between inventory and profile URLs. */
+export function inventoryFacets(params: ParamMap): DeviceFilter {
+  const single = (key: string) => {
+    const values = params.getAll(key);
+    return values.length === 1 ? values[0] : null;
+  };
+  const status = single('status');
+  const trust = single('trust');
   return {
     ...NO_FILTER,
     status: status === 'online' || status === 'offline' ? status : 'all',
     trust: trust === 'review' ? trust : (TRUST_LEVELS.find((level) => level === trust) ?? 'all'),
   };
+}
+
+export function inventoryQuery({ status, trust }: DeviceFilter) {
+  return {
+    ...(status !== 'all' && { status }),
+    ...(trust !== 'all' && { trust }),
+  };
+}
+
+export type Facet = Exclude<keyof DeviceFilter, 'query'>;
+
+export function appliedFilters(filter: DeviceFilter, groups: readonly GroupRef[]) {
+  const items: { key: Facet; label: string; value: string }[] = [];
+  if (filter.status !== 'all') {
+    items.push({
+      key: 'status',
+      label: 'Status',
+      value: filter.status === 'online' ? 'Online' : 'Offline',
+    });
+  }
+  if (filter.trust !== 'all') {
+    const level = filter.trust;
+    items.push({
+      key: 'trust',
+      label: 'Trust',
+      value: level === 'review' ? 'Needs review' : level[0].toUpperCase() + level.slice(1),
+    });
+  }
+  if (filter.type !== 'all') {
+    items.push({ key: 'type', label: 'Type', value: DEVICE_TYPE_LABELS[filter.type] });
+  }
+  if (filter.group !== 'all') {
+    const group = groups.find((candidate) => candidate.id === filter.group);
+    items.push({ key: 'group', label: 'Group', value: group?.name ?? 'Unavailable' });
+  }
+  return items;
 }
 
 /** Words typed into the search box must all match somewhere on the device. */
