@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subscription, timeout } from 'rxjs';
 
@@ -64,10 +64,11 @@ import { poll } from '../../core/poll';
               </button>
             </div>
             <p>Tests send a fixed message without device data. Limit of one per minute.</p>
-            <p role="status" [class.warning]="notice() || s.test === 'failed'">
-              @if (notice()) {
-                {{ notice() }}
-              } @else if (sending()) {
+            @if (notice()) {
+              <p class="warning" role="alert">{{ notice() }}</p>
+            }
+            <p role="status" [class.warning]="s.test === 'failed'">
+              @if (sending()) {
                 Requesting test…
               } @else if (s.test === 'pending') {
                 Test queued. Waiting for delivery.
@@ -136,6 +137,7 @@ import { poll } from '../../core/poll';
 })
 export class WebhookDelivery {
   private readonly alerts = inject(AlertsService);
+  private readonly panel = viewChild.required<ElementRef<HTMLDetailsElement>>('panel');
   private readonly destroy = inject(DestroyRef);
   private readonly interval = inject(ALERT_POLL_MS);
   private ticks?: Subscription;
@@ -170,11 +172,20 @@ export class WebhookDelivery {
       .pipe(timeout(10_000), takeUntilDestroyed(this.destroy))
       .subscribe({
         next: (status) => {
+          if (this.readError() || status.mode !== 'enabled') this.focusBeforeRemoval();
           this.status.set(status);
           this.readError.set(false);
         },
-        error: () => this.readError.set(true),
+        error: () => {
+          if (!this.readError()) this.focusBeforeRemoval();
+          this.readError.set(true);
+        },
       });
+  }
+
+  private focusBeforeRemoval(): void {
+    const panel = this.panel().nativeElement;
+    if (panel.querySelector('button:focus')) panel.querySelector('summary')?.focus();
   }
 
   protected test(): void {

@@ -56,6 +56,19 @@ describe('Webhook delivery', () => {
     expect(el.querySelector('[role=alert]')?.textContent).toContain('Delivery status unavailable');
   });
 
+  it('keeps focus in the panel when a retry replaces the focused control', () => {
+    const { fixture, el, http } = render();
+    http.expectOne(path).flush(null, { status: 503, statusText: 'Unavailable' });
+    fixture.detectChanges();
+    const retry = el.querySelector('button')!;
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
+    retry.click();
+    http.expectOne(path).flush(status);
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(el.querySelector('summary'));
+  });
+
   it('sends one empty request and waits for confirmation from the worker', () => {
     const { fixture, el, http } = render();
     http.expectOne(path).flush(status);
@@ -77,6 +90,18 @@ describe('Webhook delivery', () => {
     fixture.detectChanges();
     expect(el.textContent).toContain('Last test delivered');
     expect(el.textContent).toContain('HTTP 503');
+  });
+
+  it('keeps the shared outcome visible after an unconfirmed request', () => {
+    const { fixture, el, http } = render();
+    http.expectOne(path).flush(status);
+    fixture.detectChanges();
+    el.querySelector('button')!.click();
+    http.expectOne(path + '/test').error(new ProgressEvent('error'));
+    http.expectOne(path).flush({ ...status, test: 'failed' });
+    fixture.detectChanges();
+    expect(el.textContent).toContain('Could not confirm');
+    expect(el.textContent).toContain('Last test failed');
   });
 
   it('reports throttling safely and cancels reads on collapse', () => {
