@@ -92,7 +92,8 @@ describe('DeviceScans', () => {
     );
     expect(rows[0]).toEqual(['80/tcp', 'open', 'http: SimpleHTTPServer 0.6 (Python 3.14)']);
     expect(rows[1]).toEqual(['631/tcp', 'closed', '—']);
-    expect(el.querySelector('.result h2')?.textContent).toContain('192.168.1.20 (quick)');
+    expect(el.querySelector('.history tbody td')?.textContent).toContain('#1');
+    expect(el.querySelector('.result h2')?.textContent).toContain('#1 of 192.168.1.20 (quick)');
   });
 
   it('compares a completed scan with the previous one', async () => {

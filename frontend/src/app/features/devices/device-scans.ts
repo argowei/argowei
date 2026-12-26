@@ -78,7 +78,7 @@ import { ScanPorts } from './scan-ports';
           <table class="compact history">
             <thead>
               <tr>
-                <th scope="col">Started</th>
+                <th scope="col">Scan</th>
                 <th scope="col">Profile</th>
                 <th scope="col">Status</th>
                 <th scope="col" class="col-open">Open</th>
@@ -88,7 +88,9 @@ import { ScanPorts } from './scan-ports';
             <tbody>
               @for (scan of scans(); track scan.id) {
                 <tr [class.selected]="selectedId() === scan.id">
-                  <td [title]="scan.created_at">{{ scan.created_at | timeAgo }}</td>
+                  <td [title]="scan.created_at">
+                    #{{ scan.id }}<br /><span class="muted">{{ scan.created_at | timeAgo }}</span>
+                  </td>
                   <td>{{ scan.profile }}</td>
                   <td>
                     <span class="pill" [class]="'st-' + scan.status">{{
@@ -128,7 +130,7 @@ import { ScanPorts } from './scan-ports';
 
     @if (selected(); as scan) {
       <div class="card result" aria-live="polite">
-        <h2>Scan of {{ scan.target_ip }} ({{ scan.profile }})</h2>
+        <h2>Scan #{{ scan.id }} of {{ scan.target_ip }} ({{ scan.profile }})</h2>
         <p class="muted meta">
           Requested by {{ scan.requested_by }}
           @if (scan.finished_at) {
@@ -149,7 +151,7 @@ import { ScanPorts } from './scan-ports';
                   <select id="scan-against" (change)="compareWith($event)">
                     @for (other of comparable(); track other.id) {
                       <option [value]="other.id" [selected]="against() === other.id">
-                        {{ other.profile }} scan, {{ other.created_at | timeAgo }}
+                        #{{ other.id }} · {{ other.profile }} scan, {{ other.created_at | timeAgo }}
                       </option>
                     }
                   </select>
