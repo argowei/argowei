@@ -433,7 +433,10 @@ fn summarize<'a>(departures: impl IntoIterator<Item = &'a Departure>) -> Detecti
 impl Metrics {
     fn include_time_rates(&mut self) {
         fn share(ms: u64, total: u64) -> Option<f64> {
-            (total > 0).then(|| ms as f64 / total as f64)
+            if total == 0 {
+                return None;
+            }
+            Some(ms as f64 / total as f64)
         }
         let online = &self.confusion.truth_online;
         let offline = &self.confusion.truth_offline;
