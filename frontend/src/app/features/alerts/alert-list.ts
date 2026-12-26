@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { Observable, Subscription, switchMap } from 'rxjs';
+import { Observable, Subscription, TimeoutError, switchMap, timeout } from 'rxjs';
 
 import { describeApiError } from '../../core/api-error';
 import { ALERT_POLL_MS, AlertsService } from '../../core/alerts.service';
@@ -471,7 +471,7 @@ export class AlertList {
     const older = kind === 'older';
     this.currentRead = this.api
       .list(this.view(), older ? this.nextBefore() : null)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(timeout(10_000), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (page) => {
           if (older) {
@@ -479,9 +479,17 @@ export class AlertList {
             this.alerts.update((rows) => [...rows, ...page.items]);
             // Do not move focus if the reader left the button during the request.
             if (page.items.length && button?.matches(':focus')) {
-              afterNextRender(() => this.headings()[first]?.nativeElement.focus(), {
-                injector: this.injector,
-              });
+              afterNextRender(
+                () => {
+                  // On the last page the button disappears, leaving focus on the body.
+                  const { activeElement, body } = button.ownerDocument;
+                  if (activeElement !== button && (button.isConnected || activeElement !== body))
+                    return;
+                  if (this.alerts()[first] === page.items[0])
+                    this.headings()[first]?.nativeElement.focus();
+                },
+                { injector: this.injector },
+              );
             }
           } else {
             this.alerts.set(page.items);
@@ -495,7 +503,11 @@ export class AlertList {
         },
         error: (error: unknown) => {
           const message = older ? this.olderError : this.error;
-          message.set(describeApiError(error));
+          message.set(
+            error instanceof TimeoutError
+              ? 'The request timed out. Please try again.'
+              : describeApiError(error),
+          );
           this.pending.set(null);
         },
       });

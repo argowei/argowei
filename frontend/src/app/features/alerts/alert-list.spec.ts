@@ -452,6 +452,18 @@ describe('AlertList', () => {
       expect(document.activeElement).toBe(refresh);
     });
 
+    it('does not take focus back if the user moved after the response but before rendering', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      const more = r.el.querySelector<HTMLButtonElement>('.more')!;
+      const refresh = r.el.querySelector<HTMLButtonElement>('.refresh')!;
+      more.focus();
+      more.click();
+      list('active', 9).flush(page([alert({ id: 4 })]));
+      refresh.focus();
+      r.fixture.detectChanges();
+      expect(document.activeElement).toBe(refresh);
+    });
+
     it('does not let a pending refresh supersede a successful action', () => {
       const r = render();
       r.el.querySelector<HTMLButtonElement>('.refresh')!.click();
@@ -461,6 +473,44 @@ describe('AlertList', () => {
       expect(refresh.cancelled).toBe(true);
       flushReload(r, []);
       expect(r.el.textContent).toContain('No active alerts');
+    });
+
+    it('expires a stalled poll and checks for new alerts again at the next interval', async () => {
+      vi.useFakeTimers();
+      const r = render(page([]), status(), 15_000);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const pending = list('active');
+      await vi.advanceTimersByTimeAsync(10_000);
+      r.fixture.detectChanges();
+      expect(pending.cancelled).toBe(true);
+      expect(r.el.querySelector('[role=alert]')!.textContent).toContain('timed out');
+      expect(r.el.textContent).not.toContain('No active alerts');
+      await vi.advanceTimersByTimeAsync(5_000);
+      list('active').flush(page([alert()]));
+      r.fixture.detectChanges();
+      expect(r.el.querySelector('[role=alert]')).toBeNull();
+      expect(r.el.querySelectorAll('.alert')).toHaveLength(1);
+    });
+
+    it('unlocks Show latest after a timeout without discarding history', async () => {
+      vi.useFakeTimers();
+      const r = render(page([alert({ id: 9 })], 9));
+      r.el.querySelector<HTMLButtonElement>('.more')!.click();
+      list('active', 9).flush(page([alert({ id: 4 })]));
+      r.fixture.detectChanges();
+      const refresh = r.el.querySelector<HTMLButtonElement>('.refresh')!;
+      refresh.click();
+      const pending = list('active');
+      await vi.advanceTimersByTimeAsync(10_000);
+      r.fixture.detectChanges();
+      expect(pending.cancelled).toBe(true);
+      expect(r.el.querySelectorAll('.alert')).toHaveLength(2);
+      expect(refresh.getAttribute('aria-disabled')).toBe('false');
+      expect(refresh.textContent).toContain('Show latest');
+      refresh.click();
+      list('active').flush(page([alert()]));
+      r.fixture.detectChanges();
+      expect(r.el.querySelectorAll('.alert')).toHaveLength(1);
     });
 
     it('does not offer more when there is nothing older', () => {

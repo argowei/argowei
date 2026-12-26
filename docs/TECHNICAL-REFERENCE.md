@@ -364,7 +364,7 @@ exists.
 **Active** includes open and acknowledged alerts. The navigation badge counts
 only open alerts. The dashboard checks the first page every 15 seconds.
 **List updated** gives the local time of the last successful first-page read.
-Use **Refresh** to check it immediately.
+Use **Refresh** to check it immediately. List requests time out after 10 seconds.
 
 **Load more** pauses automatic list updates while you read older alerts. The
 counts continue to refresh independently. **Show latest** replaces the list
