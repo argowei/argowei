@@ -135,3 +135,62 @@ async fn silent_receiver_times_out() {
     tokio::time::advance(TIMEOUT).await;
     assert_eq!(delivery.await.unwrap(), Err(Failure::Timeout));
 }
+
+#[test]
+fn disabled_and_unavailable_are_distinct_and_expose_only_status() {
+    let disabled = Notifications::start(false);
+    disabled.new_devices(2);
+    assert_eq!(
+        serde_json::to_value(disabled.snapshot()).unwrap(),
+        json!({
+            "mode": "disabled", "delivered": 0, "failed": 0, "dropped": 0,
+            "last_failure": null, "last_success_at": null, "last_failure_at": null
+        })
+    );
+    let invalid = Notifications::spawn(None);
+    assert_eq!(invalid.snapshot().mode, delivery::Mode::Unavailable);
+}
+
+#[test]
+fn verbose_logging_cannot_enable_transport_diagnostics() {
+    use tracing_subscriber::prelude::*;
+    let subscriber =
+        tracing_subscriber::registry().with(log_filter(Some("trace,hyper_util=trace".into())));
+    tracing::subscriber::with_default(subscriber, || {
+        assert!(tracing::enabled!(target: "argowei_api::webhook", tracing::Level::WARN));
+        assert!(!tracing::enabled!(target: "hyper_util::client", tracing::Level::DEBUG));
+        assert!(!tracing::enabled!(target: "rustls", tracing::Level::ERROR));
+    });
+}
+
+#[tokio::test]
+async fn scans_do_not_wait_for_a_stalled_receiver_or_full_queue() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let hook = receiver(Router::new().route(
+        "/hook",
+        post(move |Json(body): Json<Value>| async move {
+            tx.send(body).unwrap();
+            std::future::pending::<()>().await
+        }),
+    ))
+    .await;
+    let notifications = Notifications::spawn(Some(hook));
+    notifications.new_devices(0);
+    notifications.new_devices(2);
+    let body = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        body,
+        json!({"type":"device.new","severity":"warning","count":2})
+    );
+    for _ in 0..17 {
+        notifications.new_devices(1);
+    }
+    let status = notifications.snapshot();
+    assert_eq!(status.mode, delivery::Mode::Enabled);
+    assert_eq!(status.dropped, 1);
+    assert_eq!(status.delivered + status.failed, 0);
+    assert!(rx.try_recv().is_err());
+}

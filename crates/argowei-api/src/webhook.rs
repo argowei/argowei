@@ -1,5 +1,8 @@
-//! Single-attempt HTTPS delivery. The caller owns pacing and retries.
+//! Opt-in delivery of committed new-device counts. The worker owns pacing and retries.
 //! Neither the credential nor errors from the HTTP stack cross this boundary.
+
+mod delivery;
+pub use delivery::Notifications;
 
 use std::fs::File;
 use std::io::Read;
@@ -8,13 +11,48 @@ use std::path::Path;
 use std::time::Duration;
 
 use axum::body::Body;
+use axum::extract::State;
 use axum::http::{header, Request, Uri};
+use axum::routing::get;
+use axum::{Json, Router};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::TokioExecutor;
 use serde_json::json;
 
 use crate::alerts::NEW_DEVICE;
+use crate::state::AppState;
+
+/// HTTP, DNS and TLS diagnostics may include the destination. Apply the
+/// process-wide filter before starting any worker, including connector tasks.
+pub fn init_logging() {
+    use tracing_subscriber::prelude::*;
+
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer())
+        .with(log_filter(std::env::var("RUST_LOG").ok()))
+        .init();
+}
+
+fn log_filter<S: tracing::Subscriber>(
+    directives: Option<String>,
+) -> impl tracing_subscriber::Layer<S> {
+    use tracing_subscriber::filter::{filter_fn, Targets};
+    let targets = directives
+        .and_then(|value| value.parse::<Targets>().ok())
+        .unwrap_or_else(|| Targets::new().with_default(tracing::Level::INFO));
+    filter_fn(move |meta| {
+        meta.target().starts_with("argowei_") && targets.would_enable(meta.target(), meta.level())
+    })
+}
+
+pub(crate) fn router() -> Router<AppState> {
+    Router::new().route("/api/alerts/webhook", get(status))
+}
+
+async fn status(State(state): State<AppState>) -> Json<delivery::Status> {
+    Json(state.notifications.snapshot())
+}
 
 const CREDENTIAL: &str = "argowei-webhook";
 const MAX_BYTES: u64 = 4096;
@@ -39,15 +77,16 @@ impl Message {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", content = "status", rename_all = "snake_case")]
+enum Failure {
     Timeout,
     Transport,
     Http(u16),
 }
 
 impl Failure {
-    pub fn retryable(self) -> bool {
+    fn retryable(self) -> bool {
         match self {
             Self::Timeout | Self::Transport => true,
             Self::Http(code) => matches!(code, 408 | 429 | 500..=599),
@@ -56,7 +95,7 @@ impl Failure {
 }
 
 // Intentionally neither Debug nor Serialize. Even the host can identify a tenant.
-pub struct Webhook {
+struct Webhook {
     destination: Uri,
     client: Client<HttpsConnector<HttpConnector>, Body>,
 }
@@ -64,7 +103,7 @@ pub struct Webhook {
 impl Webhook {
     /// Read a runtime credential supplied by the service manager. An unreadable
     /// or malformed secret yields no diagnostic containing its contents or path.
-    pub fn from_credential(directory: &Path) -> Option<Self> {
+    fn from_credential(directory: &Path) -> Option<Self> {
         let mut secret = String::new();
         File::open(directory.join(CREDENTIAL))
             .ok()?
@@ -93,7 +132,7 @@ impl Webhook {
 
     /// One POST, directly to the configured endpoint. Ignore response bodies
     /// and Location headers, including on redirects and errors.
-    pub async fn send(&self, message: Message) -> Result<(), Failure> {
+    async fn send(&self, message: Message) -> Result<(), Failure> {
         let request = Request::post(self.destination.clone())
             .header(header::CONTENT_TYPE, "application/json")
             .body(message.body())

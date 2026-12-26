@@ -66,6 +66,54 @@ bound to loopback) or natively.
 
 The API applies pending migrations before serving requests.
 
+### Optional alert webhook
+
+The default is off. To enable one destination on a systemd host, provision a
+dedicated HTTPS receiver that accepts JSON. Treat the entire URL as a secret.
+Keep it out of environment files, command arguments, configuration management
+logs and the database. Use an encrypted [systemd credential](https://www.freedesktop.org/software/systemd/man/latest/systemd-creds.html)
+on the service host. Enter the URL at the hidden prompt.
+
+```bash
+sudo -v
+systemd-ask-password 'Argowei webhook URL' | sudo systemd-creds encrypt --name=argowei-webhook - /etc/argowei/webhook.cred
+sudo systemctl edit argowei-api
+```
+
+In the service override add the following [credential directive](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#LoadCredentialEncrypted=).
+
+```ini
+[Service]
+LoadCredentialEncrypted=argowei-webhook:/etc/argowei/webhook.cred
+```
+
+Set `ARGOWEI_WEBHOOK_ENABLED=true` in `/etc/argowei/argowei.env` and restart
+`argowei-api`. The process reads the runtime credential once at startup.
+Use a single HTTPS URL of at most 4096 bytes including the optional newline,
+without user information or a fragment. A missing or invalid runtime value
+leaves delivery unavailable. If systemd itself cannot load the credential,
+the unit may fail to start. Remove the override and disable the flag to
+recover. The Compose defaults do not provision this credential.
+
+Each committed scheduled scan that raised alerts produces one summary,
+for example `{"type":"device.new","severity":"warning","count":2}`. No
+identifiers, addresses or DNS history leave with it. Baseline scans and scans
+without new alerts send nothing. There is no replay of historical alerts.
+
+One worker sends directly, ignores redirects and expects a 2xx response
+within five seconds. Attempts are spaced at least five seconds apart. A
+timeout, connection failure, 408, 429 or 5xx allows two retries after five
+and ten seconds. An ambiguous timeout can cause a duplicate. At most 16
+summaries wait in memory beside the current delivery. A full queue drops the
+incoming summary. Restarting discards the queue and counters. Individual
+alerts remain in PostgreSQL.
+
+While signed in, inspect `GET /api/alerts/webhook` for the mode, delivered,
+failed and dropped counts, the latest success and failure times, and a
+failure category or HTTP status. Failed attempts are logged without receiver
+details. With delivery enabled, only Argowei log targets are allowed, even
+when `RUST_LOG=trace`.
+
 ## 3. Docker Compose (host network)
 
 The Compose workflow builds and smoke-tests the API and dashboard on native

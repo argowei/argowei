@@ -45,9 +45,12 @@ enum Command {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     dotenvy::dotenv().ok();
-    tracing_subscriber::fmt::init();
-
     let settings = Settings::from_env();
+    if settings.webhook_enabled {
+        argowei_api::webhook::init_logging();
+    } else {
+        tracing_subscriber::fmt::init();
+    }
     if let Some(Command::Retention {
         before,
         apply,
@@ -77,7 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let state = AppState::connect(&settings);
+    let mut state = AppState::connect(&settings);
     sqlx::migrate!("../../migrations")
         .run(&state.db)
         .await
@@ -96,6 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         tracing::warn!(%error, "could not store the baseline window; alerts use the last stored value");
     }
+    state.notifications = argowei_api::webhook::Notifications::start(settings.webhook_enabled);
     discovery::spawn(
         state.db.clone(),
         Arc::new(ArpScanner),
@@ -103,6 +107,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.discovery.clone(),
         DiscoveryConfig::from(&settings),
         NamePipeline::from_settings(&settings),
+        state.notifications.clone(),
     );
     scans::scheduler::spawn(
         state.db.clone(),
