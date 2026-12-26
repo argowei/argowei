@@ -599,3 +599,104 @@ fn scanner_failing() -> Arc<dyn Scanner> {
     }
     Arc::new(Failing)
 }
+
+/// Hold a competing state change open until the missed-scan transaction
+/// waits on this device. No assumptions about scheduler timing or CPU speed.
+async fn race_offline_write(
+    db: &PgPool,
+    last_seen: DateTime<Utc>,
+    interface: &str,
+    online: bool,
+) -> ScanSummary {
+    seen_once_then_silent(db, 10).await;
+    let mut newer = db.begin().await.unwrap();
+    // Model only the device-row change made by a competing transaction.
+    sqlx::query(
+        "UPDATE devices SET last_seen = $1, last_seen_interface = $2, is_online = $3 \
+         WHERE mac_address = $4",
+    )
+    .bind(last_seen)
+    .bind(interface)
+    .bind(online)
+    .bind(MAC_A)
+    .execute(&mut *newer)
+    .await
+    .unwrap();
+
+    let pool = db.clone();
+    let missed = tokio::spawn(async move { rec(&pool, &[], t0() + minutes(15)).await });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted \
+                 AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(&mut *newer)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the offline write must be waiting for our device row");
+    newer.commit().await.unwrap();
+    missed.await.unwrap().unwrap()
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn stale_offline_decision_cannot_undo_a_later_sighting(db: PgPool) {
+    let summary = race_offline_write(&db, t0() + minutes(16), "eth0", true).await;
+    assert_eq!(summary.went_offline, 0);
+    assert!(is_online(&db, MAC_A).await);
+    assert_eq!(event_types(&db, MAC_A).await, vec!["device.discovered"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn stale_offline_decision_must_use_the_exact_sighting_time(db: PgPool) {
+    // This sighting is earlier than the deciding scan, but resets the miss count.
+    let summary = race_offline_write(&db, t0() + minutes(14), "eth0", true).await;
+    assert_eq!(summary.went_offline, 0);
+    assert!(is_online(&db, MAC_A).await);
+    assert_eq!(event_types(&db, MAC_A).await, vec!["device.discovered"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn stale_offline_decision_cannot_follow_a_device_to_another_interface(db: PgPool) {
+    // At equal timestamps only the interface distinguishes the observations.
+    let summary = race_offline_write(&db, t0(), "wlan0", true).await;
+    assert_eq!(summary.went_offline, 0);
+    assert!(is_online(&db, MAC_A).await);
+    assert_eq!(event_types(&db, MAC_A).await, vec!["device.discovered"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn stale_offline_decision_cannot_repeat_an_offline_transition(db: PgPool) {
+    let summary = race_offline_write(&db, t0(), "eth0", false).await;
+    assert_eq!(summary.went_offline, 0);
+    assert!(!is_online(&db, MAC_A).await);
+    assert_eq!(event_types(&db, MAC_A).await, vec!["device.discovered"]);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn stale_offline_decision_does_not_count_future_misses(db: PgPool) {
+    rec(&db, &[host(10, MAC_A)], t0()).await.unwrap();
+    for at in [20, 25, 15] {
+        let summary = rec(&db, &[], t0() + minutes(at)).await.unwrap();
+        assert_eq!(summary.went_offline, 0);
+    }
+    assert!(is_online(&db, MAC_A).await);
+    assert_eq!(event_types(&db, MAC_A).await, vec!["device.discovered"]);
+
+    let latest = rec(&db, &[], t0() + minutes(30)).await.unwrap();
+    assert_eq!(latest.went_offline, 1);
+    let payload: serde_json::Value =
+        sqlx::query_scalar("SELECT payload FROM events WHERE type = 'device.offline'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(payload["missed_scans"], 4);
+    assert_eq!(payload["silent_for_secs"], 30 * 60);
+}

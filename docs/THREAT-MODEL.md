@@ -46,6 +46,7 @@ example deployment safe for arbitrary networks.
 | --- | --- |
 | A hostile LAN device forges ARP replies or names | It can corrupt the inventory or presence inference. Verify identity through an independent signal before taking action. |
 | A device sleeps, changes address or misses replies | Presence can be wrong. Failed scans are excluded from miss counts, but a completed scan with no reply is still uncertain evidence. See [Presence evaluation](PRESENCE-EVALUATION.md). |
+| Scans arrive out of order or overlap across interfaces | An offline decision counts completed scans on the last known interface after the last sighting and up to the deciding scan's timestamp. The write is skipped if the device is already offline or its last sighting time or interface has changed. Late data does not rewrite past events. |
 | An attacker can observe or alter HTTP traffic | The example has no TLS and `ARGOWEI_COOKIE_SECURE=false`. Use a TLS reverse proxy and set that variable to `true` before using Argowei across an untrusted network. |
 | The host exposes ports 8000 or 4200 beyond the intended LAN | The API and the static frontend become reachable. Restrict access with a host firewall or private interface; never forward these ports to the internet. |
 | A reader obtains API logs before setup | The setup token can be used to create the first admin. Restrict log access and complete setup promptly. |

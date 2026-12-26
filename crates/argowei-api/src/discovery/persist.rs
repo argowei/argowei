@@ -293,7 +293,7 @@ async fn upsert_address(
 
 /// Online devices last seen on this interface, but not in the scan just
 /// recorded, are checked against the policy. Missed scans are counted from
-/// the scans that actually ran since the device was last seen.
+/// completed scans after the last sighting through this scan's timestamp.
 async fn mark_missing_devices_offline(
     tx: &mut Tx<'_>,
     interface: &str,
@@ -303,7 +303,8 @@ async fn mark_missing_devices_offline(
     let candidates: Vec<(i32, DateTime<Utc>, i64)> = sqlx::query_as(
         "SELECT d.id, d.last_seen, \
                 (SELECT count(*) FROM discovery_scans s \
-                 WHERE s.interface = d.last_seen_interface AND s.scanned_at > d.last_seen) \
+                 WHERE s.interface = d.last_seen_interface \
+                   AND s.scanned_at > d.last_seen AND s.scanned_at <= $2) \
          FROM devices d \
          WHERE d.is_online AND d.last_seen_interface = $1 AND d.last_seen < $2 \
          ORDER BY d.id",
@@ -319,10 +320,23 @@ async fn mark_missing_devices_offline(
             continue;
         }
 
-        sqlx::query("UPDATE devices SET is_online = false WHERE id = $1")
-            .bind(device_id)
-            .execute(&mut **tx)
-            .await?;
+        // A concurrent scan may have changed the device since the SELECT.
+        // At READ COMMITTED the UPDATE rechecks the row after a lock wait.
+        // Skip the event and counter if the evidence no longer matches.
+        let changed = sqlx::query(
+            "UPDATE devices SET is_online = false \
+             WHERE id = $1 AND is_online AND last_seen = $2 AND last_seen_interface = $3",
+        )
+        .bind(device_id)
+        .bind(last_seen)
+        .bind(interface)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+        if changed == 0 {
+            continue;
+        }
+
         events::record(
             &mut **tx,
             now,
