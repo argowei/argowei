@@ -321,10 +321,10 @@ until the next read. Pending edits on **Overview** do not affect the score.
 With an active session, `GET /api/devices/{id}/risk` computes a review score
 from one read-only database snapshot. It starts no scans, stores no scores
 and changes no access decisions. The response includes `evaluated_at`, the
-current trust level, signed contributions, measurement gaps and up to two
+current trust level, effective `weights`, signed contributions, measurement gaps and up to two
 completed scan IDs with start and finish times, newest first.
 
-| Signal | Points | Evidence |
+| Signal | Default points | Evidence |
 | --- | ---: | --- |
 | `unknown_device` | +20 | The current trust level is `unknown`. |
 | `unknown_vendor` | +15 | A valid, globally administered unicast MAC has no match in the bundled registry. |
@@ -332,7 +332,7 @@ completed scan IDs with start and finish times, newest first.
 | `manually_trusted` | −20 | The user set the trust level to `trusted`. |
 
 These are heuristic priorities. Add each signal once and clamp the sum to
-0–100. The current maximum is 55. A low score can reflect missing evidence.
+0–100. The default maximum is 55. A low score can reflect missing evidence.
 Keep manual labels such as `suspicious` visible when interpreting the score.
 Invalid and locally administered MACs contribute no vendor points.
 
@@ -355,6 +355,34 @@ observations cannot prove continuous ownership between sightings.
 Use `ports_expire_at` as an upper bound. Changes to trust, address history
 or completed scans can affect the next read sooner. Inspect `gaps` and
 `unavailable_reason` when the required observations are missing.
+
+### Configuring rule weights
+
+Open **Risk → Rule weights** to inspect all four rules for this assessment.
+The dashboard marks disabled rules as **Off**. **Contributing signals** lists
+only the rules that actually added or subtracted points. The demo uses the
+defaults.
+
+Set `ARGOWEI_RISK_WEIGHTS` in the API environment, the Compose `.env` file
+or `/etc/argowei/argowei.env` for systemd. To disable the manufacturer rule
+and give a confirmed port opening 30 points, use this environment file entry.
+
+```dotenv
+ARGOWEI_RISK_WEIGHTS='{"unknown_vendor":0,"new_open_port":30}'
+```
+
+The value is a JSON object. Its keys are `unknown_device`, `unknown_vendor`,
+`new_open_port` and `trusted_discount`. Supply unsigned integers from 0 to
+255. The scorer subtracts `trusted_discount` for `manually_trusted`. A zero
+disables the rule and leaves the underlying observations intact. Omitted
+keys retain their defaults. An unset or blank value restores all defaults.
+Invalid JSON, repeated or unknown keys and out-of-range values prevent startup.
+
+Restart the API or recreate the Compose backend after changes. Reopen
+**Risk** or choose **Refresh** to read the new policy. Keep the returned
+`weights` with the signed `contributions` when comparing observations across
+deployments. The same observations can produce different totals under
+different weights.
 
 ## Device type
 

@@ -1,16 +1,17 @@
 //! Explainable review priority for one device at one point in time.
 //!
-//! The default weights are heuristics. The currently observable signals can
-//! contribute at most 55 points. A zero score can mean missing evidence.
+//! The default weights are heuristics and allow at most 55 points from the
+//! current signals. A zero score can mean missing evidence or disabled rules.
 //! The score does not estimate a probability or authorize an action.
 //! This module performs no lookups and carries no evidence between calls.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{device::TrustLevel, oui::MacInfo, scan_diff::ScanDiff};
 
 /// Magnitudes. A zero weight turns off a rule. Only trust subtracts points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Weights {
     pub unknown_device: u8,
     pub unknown_vendor: u8,

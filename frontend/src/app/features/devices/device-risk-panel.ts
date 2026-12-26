@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, effect, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal } from '@angular/core';
 
 import { describeApiError } from '../../core/api-error';
 import { DevicesService } from '../../core/devices.service';
@@ -57,6 +57,23 @@ const EXPIRED = 'Port evidence has expired. Refresh to check the latest assessme
             estimate never changes access.
           </p>
           <p class="stamp">Evaluated {{ risk.evaluated_at | date: stamp : 'UTC' }} UTC</p>
+          @if (rules().length) {
+            <details>
+              <summary>
+                Rule weights
+                @if (disabledCount()) {
+                  <span class="pill">{{ disabledCount() }} disabled</span>
+                }
+              </summary>
+              <p class="hint">Points for each rule when it applies.</p>
+              <dl>
+                @for (rule of rules(); track rule.label) {
+                  <dt>{{ rule.label }}</dt>
+                  <dd>{{ rule.points === 0 ? 'Off' : signed(rule.points) }}</dd>
+                }
+              </dl>
+            </details>
+          }
         </section>
 
         <section>
@@ -65,7 +82,7 @@ const EXPIRED = 'Port evidence has expired. Refresh to check the latest assessme
             @for (item of risk.contributions; track item.signal) {
               <li>
                 <span>{{ signals[item.signal] }}</span>
-                <strong>{{ item.points > 0 ? '+' : '' }}{{ item.points }}</strong>
+                <strong>{{ signed(item.points) }}</strong>
               </li>
             } @empty {
               <li>No rules contributed points.</li>
@@ -198,6 +215,29 @@ const EXPIRED = 'Port evidence has expired. Refresh to check the latest assessme
     .signals {
       padding: 0;
     }
+    details {
+      margin-top: 1rem;
+      border-top: 1px solid var(--border);
+    }
+    summary {
+      padding: 0.75rem 0;
+      cursor: pointer;
+      color: var(--accent);
+      font-weight: 600;
+    }
+    summary:focus-visible {
+      outline: 2px solid var(--accent);
+    }
+    details dl {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) max-content;
+      margin-top: 0.65rem;
+    }
+    details dd {
+      color: var(--text);
+      text-align: right;
+      margin: 0;
+    }
     .signals li + li,
     .limits li + li {
       margin-top: 0.5rem;
@@ -249,6 +289,23 @@ export class DeviceRiskPanel {
   protected readonly signals = SIGNALS;
   protected readonly missing = MISSING;
   protected readonly stamp = 'd MMM y, HH:mm:ss';
+  protected readonly rules = computed(() => {
+    const weights = this.review()?.weights;
+    if (!weights) return [];
+    return [
+      { label: SIGNALS.unknown_device, points: weights.unknown_device },
+      { label: SIGNALS.unknown_vendor, points: weights.unknown_vendor },
+      { label: SIGNALS.new_open_port, points: weights.new_open_port },
+      { label: SIGNALS.manually_trusted, points: -weights.trusted_discount },
+    ];
+  });
+  protected readonly disabledCount = computed(
+    () => this.rules().filter((rule) => rule.points === 0).length,
+  );
+
+  protected signed(points: number): string {
+    return points > 0 ? '+' + points : String(points);
+  }
 
   constructor() {
     effect((onCleanup) => {

@@ -29,6 +29,7 @@ fn test_state() -> AppState {
         offline_after_secs: 900,
         baseline_window_secs: 0,
         webhook_enabled: false,
+        risk_weights: Default::default(),
         nmap_path: "nmap".to_string(),
         scan_concurrency: 2,
         scan_targets: Default::default(),

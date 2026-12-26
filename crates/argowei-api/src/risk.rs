@@ -42,6 +42,7 @@ struct Review {
     device_id: i32,
     evaluated_at: DateTime<Utc>,
     trust_level: TrustLevel,
+    weights: Weights,
     #[serde(flatten)]
     assessment: Assessment,
     scans: Vec<ScanRef>,
@@ -82,11 +83,12 @@ pub(crate) async fn current(
         device_id: id,
         evaluated_at: now,
         trust_level,
+        weights: state.risk_weights,
         assessment: risk::score(
             trust_level,
             valid_mac.then(|| oui::lookup(&mac)),
             ports,
-            Weights::default(),
+            state.risk_weights,
         ),
         scans,
         ports,

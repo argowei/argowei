@@ -2,6 +2,8 @@
 
 mod common;
 
+use argowei_api::{auth::AuthState, routes, state::AppState};
+use argowei_core::risk::Weights;
 use axum::http::{Method, StatusCode};
 use chrono::Utc;
 use common::*;
@@ -143,6 +145,62 @@ async fn only_confirmed_transitions_contribute_once_and_new_evidence_replaces_th
         json!([{"signal":"manually_trusted","points":-20}])
     );
     assert_eq!(next["ports"]["opened"], 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn the_same_observations_can_be_reviewed_with_a_different_policy(pool: PgPool) {
+    let (mut h, cookie) = admin(pool).await;
+    scan(&h, &[host(10, LOCAL)], Utc::now() - minutes(90)).await;
+    let id = device_json(&h, &cookie, LOCAL).await["id"]
+        .as_i64()
+        .unwrap() as i32;
+    completed(&h, id, 60, IP, &[(80, "closed")]).await;
+    completed(&h, id, 30, IP, &[(80, "open")]).await;
+    let initial = review(&h, &cookie, id).await;
+    assert_eq!(initial["score"], 40);
+    assert_eq!(
+        initial["weights"],
+        json!({
+            "unknown_device": 20, "unknown_vendor": 15, "new_open_port": 20, "trusted_discount": 20
+        })
+    );
+
+    // Rebuild the app over the same database, retaining the operator session.
+    let weights = Weights {
+        unknown_device: 0,
+        new_open_port: 120,
+        trusted_discount: 45,
+        ..Weights::default()
+    };
+    let state = AppState::new(h.pool.clone(), AuthState::new(false, minutes(60)))
+        .with_risk_weights(weights);
+    h.app = routes::router(state);
+    let updated = review(&h, &cookie, id).await;
+    assert_eq!(
+        updated["weights"],
+        json!({
+            "unknown_device": 0, "unknown_vendor": 15, "new_open_port": 120, "trusted_discount": 45
+        })
+    );
+    assert_eq!(updated["trust_level"], "unknown");
+    assert_eq!(updated["score"], 100);
+    assert_eq!(
+        updated["contributions"],
+        json!([{"signal":"new_open_port","points":120}])
+    );
+    for key in ["scans", "ports", "ports_expire_at", "gaps"] {
+        assert_eq!(updated[key], initial[key], "{key}");
+    }
+
+    let patched = patch_device(&h, &cookie, id, json!({"trust_level":"trusted"})).await;
+    assert_eq!(patched.status, StatusCode::OK);
+    let trusted = review(&h, &cookie, id).await;
+    assert_eq!(trusted["score"], 75);
+    assert_eq!(
+        trusted["contributions"][1],
+        json!({"signal":"manually_trusted","points":-45})
+    );
+    assert_eq!(count(&h.pool, "scans").await, 2);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
