@@ -165,7 +165,7 @@ pub(super) async fn store_result_with_weights(
     raw_xml: &str,
     weights: Weights,
 ) -> sqlx::Result<bool> {
-    let mut tx = db.begin().await?;
+    let mut tx = history::begin_event(db).await?;
     let updated = sqlx::query(
         "UPDATE scans SET status = 'completed', finished_at = now(), nmap_version = $2, \
              raw_xml = $3 \

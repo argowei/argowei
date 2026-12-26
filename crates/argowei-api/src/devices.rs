@@ -374,7 +374,7 @@ async fn update_device(
     // The row stays locked until commit: the values read here are what the
     // audit entry reports as "before", so no concurrent edit may land between
     // this read and the update.
-    let mut tx = state.db.begin().await?;
+    let mut tx = history::begin_event(&state.db).await?;
     let EditableDevice {
         label: old_label,
         notes: old_notes,

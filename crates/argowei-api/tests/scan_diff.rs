@@ -15,6 +15,7 @@ use argowei_core::risk::Weights;
 use axum::http::{Method, StatusCode};
 use common::*;
 use serde_json::{json, Value};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
 
 /// A stand-in nmap that prints `next.xml`.
@@ -99,8 +100,7 @@ async fn setup(pool: PgPool, replay: &Replay) -> (Harness, String, i32) {
     (h, cookie, device)
 }
 
-/// Runs one scan to completion and returns its id.
-async fn completed_scan(h: &Harness, cookie: &str, device: i32, profile: &str) -> i64 {
+async fn queue_scan(h: &Harness, cookie: &str, device: i32, profile: &str) -> i64 {
     let reply = send(
         &h.app,
         Method::POST,
@@ -110,7 +110,12 @@ async fn completed_scan(h: &Harness, cookie: &str, device: i32, profile: &str) -
     )
     .await;
     assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.body);
-    let id = reply.body["id"].as_i64().unwrap();
+    reply.body["id"].as_i64().unwrap()
+}
+
+/// Runs one scan to completion and returns its id.
+async fn completed_scan(h: &Harness, cookie: &str, device: i32, profile: &str) -> i64 {
+    let id = queue_scan(h, cookie, device, profile).await;
     let started = Instant::now();
     loop {
         let scan = send(
@@ -204,6 +209,93 @@ async fn completed_scans_capture_the_active_policy_and_retire_old_port_evidence(
     for private in [mac, "192.168.1.10", "private fixture", "nmaprun"] {
         assert!(!reply.body.to_string().contains(private));
     }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn waiting_trust_edit_sees_the_completed_scan_even_under_repeatable_read(
+    options: PgPoolOptions,
+    connection: PgConnectOptions,
+) {
+    let pool = options
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query(
+                    "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+                )
+                .execute(conn)
+                .await?;
+                Ok(())
+            })
+        })
+        .connect_with(connection)
+        .await
+        .unwrap();
+    let replay = Replay::new();
+    let (h, cookie, device) = setup(pool, &replay).await;
+    patch_device(&h, &cookie, device, json!({"trust_level":"normal"})).await;
+    sqlx::query(
+        "INSERT INTO device_risk_history (device_id, reason, review) \
+         SELECT device_id, reason, review FROM device_risk_history CROSS JOIN generate_series(1,48)",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(count(&h.pool, "device_risk_history").await, 49);
+
+    // Hold the scan at its history insert, then let the trust edit queue
+    // behind its device lock. Observe the actual waits before releasing it.
+    let mut gate = h.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE device_risk_history IN SHARE MODE")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
+    replay.next("80", &[(80, "closed", "", "", "")]);
+    let scan_id = queue_scan(&h, &cookie, device, "quick").await;
+    let writer = blocked_writer(&mut gate, pid).await;
+    let (edit, ()) = tokio::join!(
+        patch_device(&h, &cookie, device, json!({"trust_level":"trusted"})),
+        async {
+            blocked_writer(&mut gate, writer).await;
+            gate.commit().await.unwrap();
+        }
+    );
+    assert_eq!(edit.status, StatusCode::OK);
+    assert_eq!(count(&h.pool, "device_risk_history").await, 50);
+    let latest: Value = sqlx::query_scalar(
+        "SELECT review FROM device_risk_history WHERE reason = 'trust_changed' \
+         ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(latest["trust_level"], "trusted");
+    assert_eq!(latest["scans"][0]["id"], scan_id);
+    h.pool.close().await;
+}
+
+async fn blocked_writer(gate: &mut sqlx::PgTransaction<'_>, blocker: i32) -> i32 {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let pid = sqlx::query_scalar(
+                "SELECT pid FROM pg_locks WHERE NOT granted \
+                AND $1 = ANY(pg_blocking_pids(pid))",
+            )
+            .bind(blocker)
+            .fetch_optional(&mut **gate)
+            .await
+            .unwrap();
+            if let Some(pid) = pid {
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a competing writer should wait for the lock")
 }
 
 #[sqlx::test(migrations = "../../migrations")]

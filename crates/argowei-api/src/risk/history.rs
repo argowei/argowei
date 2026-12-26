@@ -6,7 +6,7 @@ use axum::http::header::CACHE_CONTROL;
 use axum::response::IntoResponse;
 use axum::Json;
 use serde_json::{json, Value};
-use sqlx::{Acquire, PgTransaction};
+use sqlx::{Acquire, PgPool, PgTransaction};
 
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -16,6 +16,13 @@ const LIMIT: i64 = 50;
 pub(crate) enum Reason {
     TrustChanged,
     ScanCompleted,
+}
+
+/// Writers may have to wait for a competing assessment on the same device.
+/// After acquiring the lock, both evaluation and pruning must see its commit
+/// even if the database defaults to a transaction-wide snapshot.
+pub(crate) async fn begin_event(db: &PgPool) -> sqlx::Result<PgTransaction<'static>> {
+    db.begin_with("BEGIN ISOLATION LEVEL READ COMMITTED").await
 }
 
 /// Keep the snapshot in the source transaction so an aborted edit or scan
