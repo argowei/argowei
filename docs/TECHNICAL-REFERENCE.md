@@ -379,8 +379,12 @@ Use **Refresh** to check it immediately. List requests time out after 10 seconds
 **Load more** pauses automatic list updates while you read older alerts. The
 counts continue to refresh independently. **Show latest** replaces the list
 and resumes polling once the first page loads successfully. If the request
-fails, the older pages stay visible. Switching views or completing an alert
-action starts a fresh list.
+fails, the older pages stay visible. Acknowledging an alert updates its row.
+Resolving it removes only that row from **Active**. Both actions preserve the
+pause and loaded pages. Keyboard focus follows the next alert or, at the end,
+the preceding one. If the loaded pages are empty, choose **Load more** when
+available or **Show latest** to check for new alerts. Switching views starts a
+fresh list.
 
 ## Device names
 
