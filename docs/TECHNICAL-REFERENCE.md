@@ -309,6 +309,46 @@ also has one trust level: `trusted`, `normal`, `restricted`, `unknown`
 (default for new devices) or `suspicious`. Discovery never changes either.
 Changes are audit-logged, group changes with the group names.
 
+## Device review score
+
+With an active session, `GET /api/devices/{id}/risk` computes a review score
+from one read-only database snapshot. It starts no scans, stores no scores
+and changes no access decisions. The response includes `evaluated_at`, the
+current trust level, signed contributions, measurement gaps and up to two
+completed scan IDs with start and finish times, newest first.
+
+| Signal | Points | Evidence |
+| --- | ---: | --- |
+| `unknown_device` | +20 | The current trust level is `unknown`. |
+| `unknown_vendor` | +15 | A valid, globally administered unicast MAC has no match in the bundled registry. |
+| `new_open_port` | +20 | At least one port changed from explicitly closed to open on the same protocol and address. |
+| `manually_trusted` | −20 | The user set the trust level to `trusted`. |
+
+These are heuristic priorities. Add each signal once and clamp the sum to
+0–100. The current maximum is 55. A low score can reflect missing evidence.
+Keep manual labels such as `suspicious` visible when interpreting the score.
+Invalid and locally administered MACs contribute no vendor points.
+
+The port comparison uses the latest two completed scans of this device.
+A failed attempt supplies no replacement measurement. The score requires
+an explicit previous port state. The general scan diff can use scan coverage
+when a port row is absent. Here, a newly observed open port with an absent
+or ambiguous previous state contributes only to `ports.uncompared`.
+
+The newer result and the latest observation of its IPv4 address each
+expire after 24 hours. This is a review window. The earlier scan is a
+baseline and may be older, so the exact time of a change is unknown.
+The address must have been observed by the start of the baseline and still
+be the device's unique latest IPv4 address. If another device held it after
+the first sighting, a retained sighting must place this device back at that
+address after the competing observation and by the start of the baseline.
+If retention removed that evidence, the comparison is unavailable. These
+observations cannot prove continuous ownership between sightings.
+
+Use `ports_expire_at` as an upper bound. Changes to trust, address history
+or completed scans can affect the next read sooner. Inspect `gaps` and
+`unavailable_reason` when the required observations are missing.
+
 ## Device type
 
 Each device gets a type (`smartphone`, `laptop`, `server`, `iot`, `printer`,

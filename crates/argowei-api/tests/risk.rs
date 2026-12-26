@@ -1,0 +1,253 @@
+//! Current review evidence from synthetic database rows. No scanner is run.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use chrono::Utc;
+use common::*;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+const LOCAL: &str = "02:00:00:00:00:01";
+const IP: &str = "192.168.1.10";
+
+async fn review(h: &Harness, cookie: &str, id: i32) -> Value {
+    let path = format!("/api/devices/{id}/risk");
+    let reply = send(&h.app, Method::GET, &path, Some(cookie), None).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["device_id"], id);
+    reply.body
+}
+
+async fn completed(h: &Harness, device: i32, ago: i64, target: &str, ports: &[(i32, &str)]) -> i64 {
+    let id = sqlx::query_scalar(
+        "INSERT INTO scans (device_id, profile, target_ip, requested_by, status, started_at, finished_at) \
+         VALUES ($1, 'quick', $2, 'fixture', 'completed', $3::timestamptz - interval '1 minute', $3) RETURNING id",
+    )
+    .bind(device)
+    .bind(target)
+    .bind(Utc::now() - minutes(ago))
+    .fetch_one(&h.pool)
+    .await
+    .unwrap();
+    for (number, state) in ports {
+        sqlx::query(
+            "INSERT INTO scan_ports (scan_id, protocol, port, state, product) \
+                     VALUES ($1, 'tcp', $2, $3, 'private fixture')",
+        )
+        .bind(id)
+        .bind(number)
+        .bind(state)
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    }
+    id
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn session_required_and_malformed_addresses_never_add_vendor_points(pool: PgPool) {
+    let (h, cookie) = admin(pool).await;
+    let path = "/api/devices/999/risk";
+    for (session, status) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(cookie.as_str()), StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(
+            send(&h.app, Method::GET, path, session, None).await.status,
+            status
+        );
+    }
+    for mac in [
+        "not-a-mac",
+        "00:00:00:00:00:00",
+        "01:00:00:00:00:01",
+        "00:11:22::33:44:55",
+    ] {
+        let id = insert_device(&h.pool, mac).await;
+        let result = review(&h, &cookie, id).await;
+        assert_eq!(result["score"], 20);
+        assert_eq!(
+            result["gaps"],
+            json!(["no_vendor_lookup", "no_scan_comparison"])
+        );
+        assert_eq!(result["unavailable_reason"], "insufficient_history");
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn only_confirmed_transitions_contribute_once_and_new_evidence_replaces_them(pool: PgPool) {
+    let (h, cookie) = admin(pool).await;
+    scan(&h, &[host(10, LOCAL)], Utc::now() - minutes(90)).await;
+    let id = device_json(&h, &cookie, LOCAL).await["id"]
+        .as_i64()
+        .unwrap() as i32;
+    let old = completed(
+        &h,
+        id,
+        60,
+        IP,
+        &[
+            (22, "closed"),
+            (80, "closed"),
+            (81, "filtered"),
+            (443, "open"),
+        ],
+    )
+    .await;
+    let new = completed(
+        &h,
+        id,
+        30,
+        IP,
+        &[
+            (22, "open"),
+            (80, "open"),
+            (81, "open"),
+            (443, "open"),
+            (444, "open"),
+        ],
+    )
+    .await;
+    let result = review(&h, &cookie, id).await;
+    assert_eq!(result["score"], 40);
+    assert_eq!(
+        result["contributions"],
+        json!([
+            {"signal": "unknown_device", "points": 20},
+            {"signal": "new_open_port", "points": 20}
+        ])
+    );
+    assert_eq!(result["gaps"], json!(["local_address", "uncompared_ports"]));
+    assert_eq!(
+        result["ports"],
+        json!({"state":"compared","opened":2,"uncompared":2})
+    );
+    assert_eq!(result["scans"][0]["id"], new);
+    assert_eq!(result["scans"][1]["id"], old);
+    assert!(result["ports_expire_at"].is_string());
+    for private in [LOCAL, IP, "private fixture"] {
+        assert!(!result.to_string().contains(private));
+    }
+    assert_eq!(count(&h.pool, "scans").await, 2);
+
+    let patched = patch_device(&h, &cookie, id, json!({"trust_level": "trusted"})).await;
+    assert_eq!(patched.status, StatusCode::OK);
+    let trusted = review(&h, &cookie, id).await;
+    assert_eq!(trusted["trust_level"], "trusted");
+    assert_eq!(trusted["score"], 0);
+    completed(&h, id, 5, IP, &[(22, "closed"), (80, "open")]).await;
+    let next = review(&h, &cookie, id).await;
+    assert_eq!(
+        next["contributions"],
+        json!([{"signal":"manually_trusted","points":-20}])
+    );
+    assert_eq!(next["ports"]["opened"], 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn comparison_needs_current_ownership_and_ordered_completion_times(pool: PgPool) {
+    let (h, cookie) = admin(pool).await;
+    scan(&h, &[host(10, LOCAL)], Utc::now() - minutes(1500)).await;
+    let id = device_json(&h, &cookie, LOCAL).await["id"]
+        .as_i64()
+        .unwrap() as i32;
+    completed(&h, id, 40, IP, &[(22, "closed")]).await;
+    completed(&h, id, 30, IP, &[(22, "open")]).await;
+    let stale = review(&h, &cookie, id).await;
+    assert_eq!(stale["score"], 20);
+    assert_eq!(stale["unavailable_reason"], "unverified_address");
+
+    scan(&h, &[host(10, LOCAL)], Utc::now() - minutes(20)).await;
+    sqlx::query(
+        "INSERT INTO scans (device_id, profile, target_ip, requested_by, status, finished_at) \
+                 VALUES ($1, 'quick', $2, 'fixture', 'failed', now())",
+    )
+    .bind(id)
+    .bind(IP)
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(review(&h, &cookie, id).await["score"], 40);
+    scan(&h, &[host(11, LOCAL)], Utc::now() - minutes(10)).await;
+    let moved = review(&h, &cookie, id).await;
+    assert_eq!(moved["score"], 20);
+    assert_eq!(moved["unavailable_reason"], "unverified_address");
+    for ago in [35, -10] {
+        completed(&h, id, ago, IP, &[(22, "open")]).await;
+        assert_eq!(
+            review(&h, &cookie, id).await["unavailable_reason"],
+            "invalid_time"
+        );
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn reclaiming_an_address_after_the_baseline_cannot_rewrite_its_owner(pool: PgPool) {
+    let (h, cookie) = admin(pool).await;
+    let now = Utc::now();
+    scan(&h, &[host(10, LOCAL)], now - minutes(60)).await;
+    let id = device_json(&h, &cookie, LOCAL).await["id"]
+        .as_i64()
+        .unwrap() as i32;
+    scan(&h, &[host(10, "02:00:00:00:00:02")], now - minutes(50)).await;
+    completed(&h, id, 45, IP, &[(22, "closed")]).await;
+    scan(&h, &[host(10, LOCAL)], now - minutes(40)).await;
+    completed(&h, id, 35, IP, &[(22, "open")]).await;
+    let uncertain = review(&h, &cookie, id).await;
+    assert_eq!(uncertain["score"], 20);
+    assert_eq!(uncertain["unavailable_reason"], "unverified_address");
+
+    // Both measurements now follow the device's return to this address.
+    completed(&h, id, 25, IP, &[(22, "closed")]).await;
+    scan(&h, &[host(10, LOCAL)], now - minutes(20)).await;
+    completed(&h, id, 10, IP, &[(22, "open")]).await;
+    assert_eq!(review(&h, &cookie, id).await["score"], 40);
+
+    // The address summary survives retention. A later sighting alone
+    // cannot place the returning device at the start of the baseline.
+    sqlx::query(
+        "DELETE FROM device_sightings s USING discovery_scans d \
+         WHERE d.id = s.scan_id AND d.scanned_at < $1",
+    )
+    .bind(now - minutes(25))
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    let pruned = review(&h, &cookie, id).await;
+    assert_eq!(pruned["score"], 20);
+    assert_eq!(pruned["unavailable_reason"], "unverified_address");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn scans_expire_and_a_changed_or_reassigned_target_cannot_supply_points(pool: PgPool) {
+    let (h, cookie) = admin(pool).await;
+    scan(&h, &[host(10, LOCAL)], Utc::now() - minutes(3000)).await;
+    scan(&h, &[host(10, LOCAL)], Utc::now() - minutes(60)).await;
+    let id = device_json(&h, &cookie, LOCAL).await["id"]
+        .as_i64()
+        .unwrap() as i32;
+    completed(&h, id, 2000, IP, &[(22, "closed")]).await;
+    completed(&h, id, 1500, IP, &[(22, "open")]).await;
+    let stale = review(&h, &cookie, id).await;
+    assert_eq!(stale["score"], 20);
+    assert_eq!(stale["unavailable_reason"], "expired");
+    completed(&h, id, 50, "192.168.1.11", &[(22, "closed")]).await;
+    completed(&h, id, 40, IP, &[(22, "open")]).await;
+    let changed = review(&h, &cookie, id).await;
+    assert_eq!(changed["ports"]["state"], "target_changed");
+    assert_eq!(changed["score"], 20);
+    completed(&h, id, 30, IP, &[(22, "closed")]).await;
+    completed(&h, id, 20, IP, &[(22, "open")]).await;
+    assert_eq!(review(&h, &cookie, id).await["score"], 40);
+    scan(
+        &h,
+        &[host(10, "02:00:00:00:00:02")],
+        Utc::now() - minutes(10),
+    )
+    .await;
+    scan(&h, &[host(10, LOCAL)], Utc::now() - minutes(5)).await;
+    let reclaimed = review(&h, &cookie, id).await;
+    assert_eq!(reclaimed["score"], 20);
+    assert_eq!(reclaimed["unavailable_reason"], "unverified_address");
+}
