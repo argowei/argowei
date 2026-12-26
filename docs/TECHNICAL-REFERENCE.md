@@ -387,6 +387,12 @@ different weights.
 
 ### Assessment history
 
+In **Risk**, expand **Assessment history** to load saved assessments. Each row
+shows the event, UTC time, trust level and score. Select a row to inspect
+the evidence and rule weights used at that time. **Older** and **Newer**
+move through five entries at a time. **Refresh** reloads the current score
+and any open history, returning to the newest entries.
+
 With an active session, `GET /api/devices/{id}/risk/history` returns the last
 50 saved assessments for one device, newest ID first. The response contains
 `limit` and `items`. A known device with no snapshots has an empty list.
@@ -407,8 +413,8 @@ underlying event. This bounded history can have gaps.
 
 Use the current endpoint for decisions. Discovery, address reassignment,
 expiry and configuration changes can change the next live score without
-creating a separate history entry. The dashboard currently shows the live
-assessment only.
+creating a separate history entry. When live evidence expires, the
+dashboard hides the current score but keeps historical records readable.
 
 ## Device type
 

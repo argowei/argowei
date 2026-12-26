@@ -36,3 +36,16 @@ export interface DeviceRisk {
     'insufficient_history' | 'invalid_time' | 'expired' | 'unverified_address' | null;
   ports_expire_at: string | null;
 }
+
+/** An event-time assessment retains the rule weights that produced it. */
+export interface SavedAssessment {
+  id: number;
+  reason: 'trust_changed' | 'scan_completed';
+  schema_version: number;
+  review: DeviceRisk & { weights: RiskWeights };
+}
+
+export interface AssessmentHistory {
+  limit: number;
+  items: SavedAssessment[];
+}
