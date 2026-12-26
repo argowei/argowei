@@ -23,6 +23,12 @@ npm install
 npm start
 ```
 
+After sign-in, the first keyboard stop on a fresh page is **Skip to main content**.
+Opening another view moves focus to the main content at the top. In-place
+filter changes preserve focus. Back and Forward use the previous scroll offset
+once the view loads. Changing data or viewport size can shift items at that offset.
+Tab titles identify the view without including device names or search terms.
+
 The dashboard lists devices at `/devices` (search, filter by status, trust and
 group, sortable columns, refreshed every 10 seconds) and shows a device's
 profile at `/devices/<id>`. The editor tracks changes to the label, notes, group,

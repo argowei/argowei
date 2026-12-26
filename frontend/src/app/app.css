@@ -189,6 +189,10 @@ nav a.active svg {
   top: 1px;
   right: 1px;
 }
+main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
 main {
   width: 100%;
   min-width: 0;

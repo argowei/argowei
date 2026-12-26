@@ -2,8 +2,9 @@ import { Routes } from '@angular/router';
 
 import { authGuard, loginGuard, setupGuard } from './core/auth.guard';
 import type { DeviceDetail } from './features/devices/device-detail';
+import { pageTitle } from './page-titles';
 
-export const routes: Routes = [
+const views: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'overview' },
   {
     path: 'overview',
@@ -59,3 +60,7 @@ export const routes: Routes = [
   },
   { path: '**', redirectTo: 'overview' },
 ];
+
+export const routes: Routes = views.map((view) =>
+  view.redirectTo === undefined ? { ...view, title: pageTitle(view.path ?? '') } : view,
+);
