@@ -445,6 +445,155 @@ describe('AlertList', () => {
     });
   });
 
+  describe('actions on older pages', () => {
+    const cards = (r: Rendered) => Array.from(r.el.querySelectorAll<HTMLElement>('.alert'));
+    const more = (r: Rendered) => r.el.querySelector<HTMLButtonElement>('.more')!;
+    const latest = (r: Rendered) => r.el.querySelector<HTMLButtonElement>('.refresh')!;
+
+    function start(r: Rendered, index: number, label = 'Resolve'): void {
+      const control = button(cards(r)[index], label);
+      control.focus();
+      control.click();
+      r.fixture.detectChanges();
+    }
+
+    function finish(r: Rendered, id: number, resolved = true): void {
+      const step = resolved ? 'resolve' : 'acknowledge';
+      r.http
+        .expectOne('/api/alerts/' + id + '/' + step)
+        .flush(alert({ id, status: resolved ? 'resolved' : 'acknowledged' }));
+      r.http.expectOne('/api/alerts/status').flush(status());
+      r.fixture.detectChanges();
+    }
+
+    it('updates an older card in place and preserves its neighbor, cursor and pause', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      more(r).click();
+      list('active', 9).flush(page([alert({ id: 7 }), alert({ id: 6 })], 6));
+      r.fixture.detectChanges();
+      const [first, middle, last] = cards(r);
+
+      start(r, 1, 'Acknowledge');
+      finish(r, 7, false);
+      expect(cards(r)[1]).toBe(middle);
+      expect(middle.querySelector('.st-acknowledged')).not.toBeNull();
+      expect(document.activeElement).toBe(middle.querySelector('h2'));
+      start(r, 1);
+      finish(r, 7);
+      expect(cards(r)).toEqual([first, last]);
+      expect(document.activeElement).toBe(last.querySelector('h2'));
+      expect(latest(r).textContent).toContain('Show latest');
+      more(r).click();
+      list('active', 6).flush(page([alert({ id: 3 })]));
+      r.fixture.detectChanges();
+      expect(cards(r)).toHaveLength(3);
+    });
+
+    it('moves to the previous alert, then Show latest without claiming there are no active alerts', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      more(r).click();
+      list('active', 9).flush(page([alert({ id: 6 })]));
+      r.fixture.detectChanges();
+      start(r, 1);
+      finish(r, 6);
+      expect(document.activeElement).toBe(cards(r)[0].querySelector('h2'));
+      start(r, 0);
+      finish(r, 9);
+      expect(document.activeElement).toBe(latest(r));
+      expect(r.el.textContent).not.toContain('No active alerts');
+      latest(r).click();
+      list('active').flush(page([alert({ id: 11 })]));
+      r.fixture.detectChanges();
+      expect(cards(r)).toHaveLength(1);
+      expect(r.el.textContent).not.toContain('Auto-refresh paused');
+    });
+
+    it('retains the ongoing older page when an action removes the only loaded row', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      more(r).click();
+      const older = list('active', 9);
+      start(r, 0);
+      finish(r, 9);
+      expect(older.cancelled).toBe(false);
+      expect(document.activeElement).toBe(more(r));
+      older.flush(page([alert({ id: 4 })]));
+      r.fixture.detectChanges();
+      expect(cards(r)).toHaveLength(1);
+      expect(document.activeElement).toBe(cards(r)[0].querySelector('h2'));
+    });
+
+    it('refreshes an older read covering the updated row after Show latest', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      more(r).click();
+      list('active', 9).flush(page([alert({ id: 4 })]));
+      r.fixture.detectChanges();
+      start(r, 1);
+      latest(r).click();
+      list('active').flush(page([alert({ id: 9 })], 9));
+      r.fixture.detectChanges();
+      more(r).click();
+      const stale = list('active', 9);
+      finish(r, 4);
+      expect(stale.cancelled).toBe(true);
+      list('active', 9).flush(page([alert({ id: 3 })]));
+      r.fixture.detectChanges();
+      expect(cards(r)).toHaveLength(2);
+      expect(cards(r)[1].querySelector('h2')!.id).toBe('alert-3');
+    });
+
+    it('finds the surviving heading by ID when two writes finish before rendering', () => {
+      const r = render(page([alert({ id: 9 }), alert({ id: 7 })], 7));
+      more(r).click();
+      list('active', 7).flush(page([alert({ id: 6 })]));
+      r.fixture.detectChanges();
+      start(r, 0);
+      start(r, 1);
+      for (const id of [9, 7]) {
+        r.http.expectOne('/api/alerts/' + id + '/resolve').flush(alert({ id, status: 'resolved' }));
+        r.http.expectOne('/api/alerts/status').flush(status());
+      }
+      r.fixture.detectChanges();
+      expect(cards(r)).toHaveLength(1);
+      expect(document.activeElement).toBe(cards(r)[0].querySelector('h2'));
+    });
+
+    it('moves from a disappearing Load more to Show latest after an empty response', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      more(r).click();
+      const older = list('active', 9);
+      start(r, 0);
+      finish(r, 9);
+      older.flush(page([]));
+      r.fixture.detectChanges();
+      expect(document.activeElement).toBe(latest(r));
+      expect(r.el.textContent).not.toContain('No active alerts');
+    });
+
+    it.each([true, false])(
+      'waits for the older page to render before moving focus (has rows: %s)',
+      (hasRows) => {
+        const r = render(page([alert({ id: 9 })], 9));
+        more(r).click();
+        const older = list('active', 9);
+        start(r, 0);
+        older.flush(page(hasRows ? [alert({ id: 4 })] : []));
+        finish(r, 9);
+        expect(document.activeElement).toBe(hasRows ? cards(r)[0].querySelector('h2') : latest(r));
+      },
+    );
+
+    it('leaves focus with the reader after a delayed resolution', () => {
+      const r = render(page([alert({ id: 9 })], 9));
+      more(r).click();
+      list('active', 9).flush(page([alert({ id: 4 })]));
+      r.fixture.detectChanges();
+      start(r, 1);
+      latest(r).focus();
+      finish(r, 4);
+      expect(document.activeElement).toBe(latest(r));
+    });
+  });
+
   describe('views and paging', () => {
     it('switches to resolved alerts, which have no actions', () => {
       const r = render();

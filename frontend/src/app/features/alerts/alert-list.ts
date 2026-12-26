@@ -8,6 +8,7 @@ import {
   computed,
   inject,
   signal,
+  viewChild,
   viewChildren,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -93,6 +94,7 @@ interface ActionFailure {
           </div>
           <button
             type="button"
+            #latest
             class="secondary refresh"
             [attr.aria-disabled]="reading()"
             (click)="refresh()"
@@ -119,7 +121,11 @@ interface ActionFailure {
         </div>
       } @else if (!alerts().length && !error()) {
         <div class="state">
-          @if (view() === 'active') {
+          @if (history() || nextBefore() !== null) {
+            <p>No alerts left on the loaded pages.</p>
+          } @else if (pending()) {
+            <p>Refreshing alerts…</p>
+          } @else if (view() === 'active') {
             <p><strong>No active alerts.</strong></p>
             <p class="muted">
               You will see an alert here when a device appears that Argowei has not seen before.
@@ -131,10 +137,10 @@ interface ActionFailure {
       } @else if (alerts().length) {
         <ul class="alerts">
           @for (alert of alerts(); track alert.id) {
-            <li class="alert" [class.resolved]="alert.status === 'resolved'">
+            <li #row class="alert" [class.resolved]="alert.status === 'resolved'">
               <div class="top">
                 <span class="pill" [class]="'sev-' + alert.severity">{{ alert.severity }}</span>
-                <h2 #heading tabindex="-1">
+                <h2 #heading [id]="'alert-' + alert.id" tabindex="-1">
                   {{ title(alert) }}
                   @if (alert.device; as device) {
                     · <a [routerLink]="['/devices', device.id]">{{ device.display_name }}</a>
@@ -158,7 +164,7 @@ interface ActionFailure {
                 <app-alert-actions
                   [alert]="alert"
                   [busy]="busy(alert.id)"
-                  (chooseAction)="act(alert, $event)"
+                  (chooseAction)="act(alert, $event, row)"
                 />
                 @if (failures()[alert.id]; as failure) {
                   <div class="error" [class.partial]="failure.saved" role="alert">
@@ -174,26 +180,26 @@ interface ActionFailure {
             </li>
           }
         </ul>
-        @if (olderError()) {
-          <p class="banner warn" role="alert">Could not load older alerts. {{ olderError() }}</p>
-        }
-        @if (nextBefore() !== null) {
-          <button
-            type="button"
-            #more
-            class="secondary more"
-            [attr.aria-disabled]="reading()"
-            (click)="loadMore(more)"
-          >
-            {{
-              pending() === 'older'
-                ? 'Loading…'
-                : olderError()
-                  ? 'Retry loading older alerts'
-                  : 'Load more'
-            }}
-          </button>
-        }
+      }
+      @if (olderError()) {
+        <p class="banner warn" role="alert">Could not load older alerts. {{ olderError() }}</p>
+      }
+      @if (nextBefore() !== null) {
+        <button
+          type="button"
+          #more
+          class="secondary more"
+          [attr.aria-disabled]="reading()"
+          (click)="loadMore(more)"
+        >
+          {{
+            pending() === 'older'
+              ? 'Loading…'
+              : olderError()
+                ? 'Retry loading older alerts'
+                : 'Load more'
+          }}
+        </button>
       }
     </section>
   `,
@@ -381,6 +387,8 @@ export class AlertList {
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
   private readonly headings = viewChildren<ElementRef<HTMLHeadingElement>>('heading');
+  private readonly more = viewChild<ElementRef<HTMLButtonElement>>('more');
+  private readonly latest = viewChild<ElementRef<HTMLButtonElement>>('latest');
   private currentRead?: Subscription;
   private readonly working = signal<ReadonlySet<number>>(new Set());
   protected readonly failures = signal<Readonly<Record<number, ActionFailure>>>({});
@@ -447,22 +455,8 @@ export class AlertList {
       .subscribe({
         next: (page) => {
           if (older) {
-            const first = this.alerts().length;
             this.alerts.update((rows) => [...rows, ...page.items]);
-            // Do not move focus if the reader left the button during the request.
-            if (page.items.length && button?.matches(':focus')) {
-              afterNextRender(
-                () => {
-                  // On the last page the button disappears, leaving focus on the body.
-                  const { activeElement, body } = button.ownerDocument;
-                  if (activeElement !== button && (button.isConnected || activeElement !== body))
-                    return;
-                  if (this.alerts()[first] === page.items[0])
-                    this.headings()[first]?.nativeElement.focus();
-                },
-                { injector: this.injector },
-              );
-            }
+            if (button) this.followFocus(button, () => page.items[0]);
           } else {
             this.alerts.set(page.items);
             this.checkedAt.set(new Date().toISOString());
@@ -489,7 +483,7 @@ export class AlertList {
     return this.working().has(id);
   }
 
-  protected act(alert: Alert, action: AlertAction): void {
+  protected act(alert: Alert, action: AlertAction, row: HTMLLIElement): void {
     if (this.busy(alert.id) || alert.status === 'resolved') return;
 
     // Updating trust and resolving are separate writes. Remember which one
@@ -518,6 +512,11 @@ export class AlertList {
       );
     }
 
+    // The busy button will be disabled. Keep focus in its own row while
+    // waiting so a later response can tell if the reader has moved on.
+    if (row.matches(':focus-within')) {
+      row.querySelector('h2')?.focus({ preventScroll: true });
+    }
     this.working.update((set) => new Set(set).add(alert.id));
     this.failures.update((all) =>
       Object.fromEntries(Object.entries(all).filter(([id]) => Number(id) !== alert.id)),
@@ -535,7 +534,7 @@ export class AlertList {
           this.failures.update((all) => ({ ...all, [alert.id]: { detail, saved } }));
           return;
         }
-        if (!this.destroyRef.destroyed) this.reload();
+        if (!this.destroyRef.destroyed) this.applyResult(updated, row);
         this.api.loadStatus().subscribe({ error: () => undefined });
       },
       error: (error: unknown) => {
@@ -550,6 +549,52 @@ export class AlertList {
         this.failures.update((all) => ({ ...all, [alert.id]: { detail, saved } }));
       },
     });
+  }
+
+  // Reads and writes may settle together before Angular updates the DOM.
+  // Choose a surviving heading only after rendering and only if the reader
+  // has not moved to another control in the meantime.
+  private followFocus(source: HTMLElement, destination: () => Alert | undefined): void {
+    if (!source.matches(':focus-within')) return;
+    const view = this.view();
+    afterNextRender(
+      () => {
+        const { activeElement, body } = source.ownerDocument;
+        const lostFocus = !source.isConnected && activeElement === body;
+        if (view !== this.view() || (!lostFocus && !source.contains(activeElement))) return;
+        const item = destination();
+        const heading =
+          item && this.headings().find((ref) => ref.nativeElement.id === 'alert-' + item.id);
+        (heading ?? this.more() ?? this.latest())?.nativeElement.focus();
+      },
+      { injector: this.injector },
+    );
+  }
+
+  private applyResult(updated: Alert, row: HTMLLIElement): void {
+    const rows = this.alerts();
+    const index = rows.findIndex((item) => item.id === updated.id);
+    if (this.view() === 'active' && index >= 0) {
+      if (updated.status === 'resolved') {
+        this.followFocus(row, () => {
+          // The cursor orders alerts by descending ID.
+          const remaining = this.alerts();
+          return remaining.find((item) => item.id < updated.id) ?? remaining.at(-1);
+        });
+        this.alerts.set(rows.filter((item) => item.id !== updated.id));
+      } else {
+        this.alerts.set(rows.map((item) => (item.id === updated.id ? updated : item)));
+      }
+    }
+
+    // After a view change or Show latest, an older read can cover the
+    // just-updated ID. Restart only reads that could reintroduce stale data.
+    const pending = this.pending();
+    if (pending === 'older') {
+      const cursor = this.nextBefore();
+      if (cursor !== null && updated.id < cursor) this.read('older', this.more()?.nativeElement);
+    } else if (pending === 'refresh' || pending === 'load') this.read(pending);
+    else if (!this.history()) this.read('poll');
   }
 
   private finish(id: number): void {
