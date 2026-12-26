@@ -38,7 +38,7 @@ button. A refresh leaves a newly focused control alone.
 The dashboard lists devices at `/devices` (search, filter by status, trust and
 group, sortable columns, refreshed every 10 seconds) and shows a device's
 profile at `/devices/<id>`. The editor tracks changes to the label, notes, group,
-device type and trust level. Switching to **Scans** keeps the draft in memory.
+device type and trust level. Switching to **Scans** or **Risk** keeps the draft in memory.
 Leaving the profile while signed in asks whether to keep editing or discard the
 changes. A pending save delays navigation until it succeeds. If the save fails,
 the editor stays open with the draft.
@@ -310,6 +310,13 @@ also has one trust level: `trusted`, `normal`, `restricted`, `unknown`
 Changes are audit-logged, group changes with the group names.
 
 ## Device review score
+
+Open **Risk** on a device profile to inspect the saved trust level, the
+signals that affected its score and any gaps in the observations. Match the
+scan IDs to the entries under **Scans**. All assessment times are in UTC.
+The tab reads a snapshot when opened and on **Refresh**. Refresh after
+changes elsewhere. When port evidence expires, the tab hides the old score
+until the next read. Pending edits on **Overview** do not affect the score.
 
 With an active session, `GET /api/devices/{id}/risk` computes a review score
 from one read-only database snapshot. It starts no scans, stores no scores

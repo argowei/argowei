@@ -282,7 +282,7 @@ describe('DeviceDetail', () => {
     const { fixture, el } = await render();
     const tabs = Array.from(el.querySelectorAll<HTMLButtonElement>('[role=tab]'));
 
-    expect(tabs.map((t) => t.textContent?.trim())).toEqual(['Overview', 'Scans']);
+    expect(tabs.map((t) => t.textContent?.trim())).toEqual(['Overview', 'Scans', 'Risk']);
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     expect(tabs[1].disabled).toBe(false);
     expect(tabs[1].tabIndex).toBe(-1);
@@ -292,9 +292,48 @@ describe('DeviceDetail', () => {
     http.expectOne('/api/devices/7/scans').flush([]);
     expect(tabs[1].tabIndex).toBe(0);
     expect(document.activeElement).toBe(tabs[1]);
-    tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+    tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }));
     fixture.detectChanges();
+    const snapshot = http.expectOne({ method: 'GET', url: '/api/devices/7/risk' });
+    expect(document.activeElement).toBe(tabs[2]);
+    expect(tabs[2].getAttribute('aria-selected')).toBe('true');
+    tabs[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+    fixture.detectChanges();
+    expect(snapshot.cancelled).toBe(true);
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('keeps unsaved trust separate and waits for a pending save before requesting risk', async () => {
+    const r = await render();
+    const tab = (name: string) => {
+      r.el.querySelector<HTMLButtonElement>('#tab-' + name)!.click();
+      r.fixture.detectChanges();
+    };
+    const trust = r.el.querySelector<HTMLSelectElement>('#trust')!;
+    trust.selectedIndex = Array.from(trust.options).findIndex(
+      (option) => option.textContent?.trim() === 'trusted',
+    );
+    trust.dispatchEvent(new Event('change'));
+    r.fixture.detectChanges();
+    tab('risk');
+    expect(r.el.textContent).toContain('score uses saved trust');
+    const first = http.expectOne('/api/devices/7/risk');
+    tab('overview');
+    expect(first.cancelled).toBe(true);
+    await r.fixture.whenStable();
+    saveButton(r.el).click();
+    const saving = http.expectOne('/api/devices/7');
+    expect(saving.request.body).toEqual({ trust_level: 'trusted' });
+    tab('risk');
+    http.expectNone('/api/devices/7/risk');
+    saving.flush({ ...stored, trust_level: 'trusted' });
+    r.fixture.detectChanges();
+    expect(r.el.textContent).not.toContain('score uses saved trust');
+    const second = http.expectOne('/api/devices/7/risk');
+    TestBed.inject(AuthService).markExpired();
+    r.fixture.detectChanges();
+    expect(second.cancelled).toBe(true);
+    expect(r.el.querySelector('#panel-risk')).toBeNull();
   });
 
   it('switches to the Scans tab and loads the device scans', async () => {

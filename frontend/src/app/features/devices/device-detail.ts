@@ -32,6 +32,7 @@ import { TimeAgoPipe } from '../../shared/time-ago.pipe';
 import { AddressTable } from './address-table';
 import { DeviceChanges } from './device-changes';
 import { inventoryFacets, inventoryQuery } from './device-filter';
+import { DeviceRiskPanel } from './device-risk-panel';
 import { DeviceScans } from './device-scans';
 import { NameSources } from './name-sources';
 import { TypeEvidence } from './type-evidence';
@@ -49,6 +50,7 @@ const FIELD_NAMES: Record<keyof DevicePatch, string> = {
 const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'scans', label: 'Scans' },
+  { id: 'risk', label: 'Risk' },
 ] as const;
 type Tab = (typeof TABS)[number]['id'];
 
@@ -69,6 +71,7 @@ type Tab = (typeof TABS)[number]['id'];
     NameSources,
     DeviceChanges,
     DeviceScans,
+    DeviceRiskPanel,
   ],
   template: `
     <section class="page">
@@ -119,6 +122,19 @@ type Tab = (typeof TABS)[number]['id'];
             aria-labelledby="tab-scans"
             [deviceId]="d.id"
           />
+        } @else if (tab() === 'risk') {
+          <div role="tabpanel" id="panel-risk" [inert]="navigating()" aria-labelledby="tab-risk">
+            @if (saving()) {
+              <p class="state" role="status">Waiting for the device to finish saving…</p>
+            } @else {
+              @if (form().trust !== d.trust_level) {
+                <p class="banner info">
+                  The score uses saved trust. Your edits on Overview are pending.
+                </p>
+              }
+              <app-device-risk-panel [deviceId]="d.id" />
+            }
+          </div>
         } @else {
           <div class="grid" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
             <form class="card" (ngSubmit)="save()" aria-labelledby="edit-title">
