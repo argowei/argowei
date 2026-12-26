@@ -632,6 +632,10 @@ With Linux and iproute2 available (included in the API container), Argowei
 reads the neighbor cache, default routes and established local TCP sockets.
 These reads do not send probes or change the interface. A default-route
 gateway label requires a matching neighbor IP and MAC on the same interface.
+For multipath routes, Argowei checks each `nexthops` entry that contains
+both `dev` and `gateway`. It can label several gateways. It does not
+resolve standalone next-hop IDs or infer which gateway carried a connection.
+
 A TCP count is the number of local sockets whose peer matches a cached
 neighbor and whose local address is assigned to the observation interface.
 This association does not identify the path taken by the socket. A
