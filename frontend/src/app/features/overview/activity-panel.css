@@ -1,0 +1,242 @@
+.range,
+.legend,
+.legend span,
+.readout {
+  display: flex;
+  align-items: center;
+}
+.range {
+  padding: 3px;
+  background: var(--bg-input);
+  border-radius: 9px;
+  border: 1px solid var(--border);
+}
+.range button {
+  margin: 0;
+  padding: 0.32rem 0.8rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  border-radius: 6px;
+  background: transparent;
+}
+.range button:hover {
+  color: var(--text);
+}
+.range button[aria-pressed='true'] {
+  background: var(--bg-hover);
+  color: var(--text);
+  box-shadow: 0 1px 3px #0003;
+}
+.legend {
+  gap: 0.5rem 1rem;
+  flex-wrap: wrap;
+  margin: 0.8rem 0 1.4rem;
+  font-size: 0.78rem;
+}
+.legend span {
+  gap: 0.4rem;
+}
+.legend b {
+  color: var(--text);
+  font-weight: 550;
+}
+.legend i {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 3px;
+}
+.info {
+  --tone: #739eff;
+}
+.warning {
+  --tone: var(--warn);
+}
+.critical {
+  --tone: var(--danger);
+}
+i {
+  display: block;
+  background: var(--tone);
+}
+.graph {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.5rem 0.85rem;
+  font-size: 0.73rem;
+  font-variant-numeric: tabular-nums;
+}
+.axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: end;
+  margin: -0.5rem 0;
+}
+.plot {
+  position: relative;
+  display: flex;
+  height: 8.25rem;
+  border-block: 1px dashed var(--line-strong);
+  border-bottom-style: solid;
+}
+.plot::before {
+  content: '';
+  position: absolute;
+  inset: 50% 0 auto;
+  border-top: 1px dashed var(--line-strong);
+}
+.interval {
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  position: relative;
+  background: transparent;
+  border-radius: 5px 5px 0 0;
+}
+.interval:is(:hover, :focus-visible, [aria-pressed='true']) {
+  background: var(--accent-surface);
+}
+.interval[aria-pressed='true'] {
+  box-shadow: 0 2px var(--accent);
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  width: min(63%, 2.6rem);
+  height: var(--height);
+  border-radius: 5px 5px 0 0;
+  overflow: hidden;
+}
+.stack i + i {
+  box-shadow: 0 -1px var(--bg-card);
+}
+.ticks {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+}
+.readout {
+  font-size: 0.76rem;
+  margin-top: 1rem;
+  justify-content: space-between;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+  min-height: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+.partial {
+  color: var(--warn);
+  font-size: 0.84rem;
+}
+li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.7rem;
+}
+.event-mark {
+  color: var(--tone);
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  padding: 0.48rem;
+  border-radius: 0.6rem;
+}
+svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+li p {
+  margin: 0.3rem 0 0;
+  font-size: 0.81rem;
+  line-height: 1.45;
+}
+li strong {
+  margin-right: 0.5rem;
+}
+li a {
+  display: inline-block;
+}
+time {
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+@media (max-width: 580px) {
+  .range button {
+    min-height: 34px;
+  }
+  .readout {
+    display: grid;
+    min-height: 2.5rem;
+  }
+  .legend {
+    gap: 0.45rem 0.7rem;
+  }
+  .graph {
+    gap: 0.5rem;
+    font-size: 0.68rem;
+  }
+  li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .event-mark {
+    width: 1px;
+    height: 1px;
+    position: absolute;
+    overflow: hidden;
+    padding: 0;
+  }
+}
+.ticks span {
+  width: 0;
+  display: flex;
+  justify-content: center;
+  white-space: nowrap;
+}
+.ticks span:first-child {
+  justify-content: start;
+}
+.ticks span:last-child {
+  justify-content: end;
+}
+
+/* Keep all twelve targets usable in a narrow panel. Label each bar
+   directly when there isn't space for a separate y-axis. */
+@container overview (max-width: 355px) {
+  .graph {
+    margin-inline: -0.6rem;
+  }
+}
+@container overview (max-width: 336px) {
+  .graph {
+    grid-template-columns: minmax(0, 1fr);
+    margin-inline: -0.95rem;
+    margin-top: 2rem;
+  }
+  .axis {
+    display: none;
+  }
+  .ticks {
+    grid-column: 1;
+    margin-inline: 0.55rem;
+  }
+  .interval::before {
+    content: attr(data-count);
+    position: absolute;
+    bottom: var(--height);
+    margin-bottom: 0.2rem;
+    font-size: 0.68rem;
+    font-weight: 500;
+    color: var(--text);
+  }
+  .stack {
+    width: 58%;
+  }
+}

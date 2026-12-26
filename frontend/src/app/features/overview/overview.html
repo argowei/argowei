@@ -1,0 +1,89 @@
+<header class="page-head">
+  <div>
+    <h1>Network overview</h1>
+    <p class="page-description">
+      @if (loading()) {
+        Updating…
+      } @else if (selection() !== null) {
+        Interval selected · Activity paused
+      } @else {
+        {{ unavailable().length ? 'Last check' : 'Updated' }}
+        <time>{{ lastAttempt() | date: 'HH:mm:ss' }}</time> · Updates every minute
+      }
+    </p>
+  </div>
+  <div class="actions">
+    <button type="button" class="secondary" [disabled]="loading()" (click)="resume()">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 14 0l1 3M4 13l1 3a8 8 0 0 0 14 0" />
+      </svg>
+      {{ selection() === null ? 'Refresh' : 'Resume' }}
+    </button>
+    <button
+      type="button"
+      class="export-report"
+      (click)="exportReport()"
+      title="Download inventory counts and activity for the full selected period as Markdown"
+      [disabled]="!activity() || !inventory() || loading()"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+      </svg>
+      Export report
+    </button>
+  </div>
+</header>
+@if (unavailable().length) {
+  <p class="banner warn" role="alert">
+    Could not load {{ unavailable().join(', ') }}. Refresh to try again.
+  </p>
+}
+@if (inventory()?.counts?.total === 0) {
+  <p class="banner info">
+    No devices recorded yet. <a routerLink="/discovery">Check your discovery interfaces</a> to get
+    started.
+  </p>
+}
+@let counts = inventory()?.counts;
+<nav class="metrics" aria-label="Inventory and alerts">
+  <a routerLink="/devices">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="2" y="4" width="15" height="12" rx="2" />
+      <path d="M6 20h6m-3-4v4" />
+      <rect x="14" y="9" width="8" height="12" rx="1.5" fill="var(--bg-card)" />
+    </svg>
+    <span>All devices</span><strong>{{ counts?.total ?? '—' }}</strong>
+  </a>
+  <a routerLink="/devices" [queryParams]="{ status: 'online' }">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5" /></svg>
+    <span>Recorded online</span><strong>{{ counts?.online ?? '—' }}</strong>
+  </a>
+  <a
+    routerLink="/devices"
+    [queryParams]="{ trust: 'review' }"
+    title="Devices marked unknown or suspicious"
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 2c3 2 6 3 9 3v6c0 5-4 9-9 11-5-2-9-6-9-11V5c3 0 6-1 9-3Zm0 6v4m0 4h.01" />
+    </svg>
+    <span>Needs review</span><strong>{{ counts?.needsReview ?? '—' }}</strong>
+  </a>
+  <a routerLink="/alerts">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M18 8a6 6 0 0 0-12 0c0 7-2 7-3 9h18c-1-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" />
+    </svg>
+    <span>Open alerts</span><strong>{{ alertStatus()?.open ?? '—' }}</strong>
+  </a>
+</nav>
+<div class="columns">
+  <app-activity-panel
+    [data]="activity()"
+    [period]="period()"
+    [loading]="loading()"
+    [selection]="selection()"
+    (selectBucket)="selection.set($event)"
+    (periodChange)="changePeriod($event)"
+    (resumeUpdates)="resume()"
+  />
+  <app-inventory-panel [inventory]="inventory()" [interfaces]="discovery()" [loading]="loading()" />
+</div>

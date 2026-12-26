@@ -276,6 +276,23 @@ describe('DeviceList', () => {
     expect(tile('Recorded offline').getAttribute('aria-pressed')).toBe('false');
   });
 
+  it('opens exactly the unknown and suspicious devices counted by the review tile', async () => {
+    const r = await render([
+      tv,
+      phone,
+      device({ id: 9, label: 'New device', trust_level: 'unknown' }),
+    ]);
+    const tile = r.el.querySelector<HTMLButtonElement>('app-device-summary li:last-child button')!;
+    expect(tile.textContent).toContain('2');
+    tile.click();
+    r.fixture.detectChanges();
+    expect(names(r.el).sort()).toEqual(['New device', 'Phone']);
+    expect(r.el.querySelector<HTMLSelectElement>('#trust')?.value).toBe('review');
+    choose(r, '#trust', 'unknown');
+    expect(names(r.el)).toEqual(['New device']);
+    expect(tile.getAttribute('aria-pressed')).toBe('false');
+  });
+
   it('offers no summary before any device is known', async () => {
     const r = await render([]);
     expect(r.el.querySelector('app-device-summary')).toBeNull();

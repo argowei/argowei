@@ -1,0 +1,78 @@
+app-overview :is(app-activity-panel, app-inventory-panel) {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: var(--gutter);
+}
+app-overview .overview-panel {
+  background: var(--bg-card);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: clamp(0.95rem, 1.65vw, 1.4rem);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+app-overview .overview-panel:first-child {
+  min-height: 19.8rem;
+  display: flex;
+  flex-direction: column;
+}
+app-overview .overview-panel :is(h2, strong) {
+  color: var(--text);
+  font-weight: 600;
+}
+app-overview .overview-panel h2 {
+  margin: 0;
+  letter-spacing: -0.025em;
+  font-size: 1.05rem;
+}
+app-overview .overview-panel header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.45rem;
+  min-height: 2.4rem;
+}
+app-overview .overview-panel :is(header, footer) a {
+  font-size: 0.81rem;
+  font-weight: 500;
+  padding-block: 0.45rem;
+}
+app-overview .overview-panel :is(ul, ol) {
+  list-style: none;
+  padding: 0;
+  margin: 0.45rem 0 0;
+}
+app-overview .overview-panel li {
+  padding: 1rem 0;
+}
+app-overview .overview-panel li + li {
+  border-top: 1px solid var(--border);
+}
+app-overview .overview-panel li:last-child {
+  padding-bottom: 0.4rem;
+}
+app-overview .overview-panel .empty {
+  margin: auto;
+  text-align: center;
+  display: block;
+  padding: 2rem 0;
+}
+@media (max-width: 1050px) {
+  app-overview .overview-panel:first-child {
+    min-height: auto;
+  }
+}
+
+@container overview (min-width: 761px) {
+  app-overview :is(app-activity-panel, app-inventory-panel) {
+    grid-template-rows: subgrid;
+    grid-row: span 2;
+  }
+  app-overview .overview-panel:nth-child(2) {
+    align-self: start;
+  }
+}

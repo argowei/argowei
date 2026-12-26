@@ -3,7 +3,12 @@ import { Routes } from '@angular/router';
 import { authGuard, loginGuard, setupGuard } from './core/auth.guard';
 
 export const routes: Routes = [
-  { path: '', pathMatch: 'full', redirectTo: 'devices' },
+  { path: '', pathMatch: 'full', redirectTo: 'overview' },
+  {
+    path: 'overview',
+    canActivate: [authGuard],
+    loadComponent: () => import('./features/overview/overview').then((m) => m.Overview),
+  },
   {
     path: 'devices',
     canActivate: [authGuard],
@@ -50,5 +55,5 @@ export const routes: Routes = [
     canActivate: [setupGuard],
     loadComponent: () => import('./features/setup/setup').then((m) => m.Setup),
   },
-  { path: '**', redirectTo: 'devices' },
+  { path: '**', redirectTo: 'overview' },
 ];

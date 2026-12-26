@@ -264,20 +264,23 @@ describe('DeviceDetail', () => {
     ).toBe('IoT');
   });
 
-  it('has Overview and Scans tabs, and disabled ones for features still to come', async () => {
-    const { el } = await render();
+  it('uses arrow keys to navigate between the available sections', async () => {
+    const { fixture, el } = await render();
     const tabs = Array.from(el.querySelectorAll<HTMLButtonElement>('[role=tab]'));
 
-    expect(tabs.map((t) => t.textContent?.trim())).toEqual([
-      'Overview',
-      'Scans',
-      'DNS',
-      'CVEs',
-      'Policy',
-    ]);
+    expect(tabs.map((t) => t.textContent?.trim())).toEqual(['Overview', 'Scans']);
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     expect(tabs[1].disabled).toBe(false);
-    expect(tabs.slice(2).every((t) => t.disabled)).toBe(true);
+    expect(tabs[1].tabIndex).toBe(-1);
+    tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    fixture.detectChanges();
+    await sleep();
+    http.expectOne('/api/devices/7/scans').flush([]);
+    expect(tabs[1].tabIndex).toBe(0);
+    expect(document.activeElement).toBe(tabs[1]);
+    tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+    fixture.detectChanges();
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
   });
 
   it('switches to the Scans tab and loads the device scans', async () => {

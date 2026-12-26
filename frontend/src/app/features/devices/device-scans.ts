@@ -259,11 +259,13 @@ import { ScanPorts } from './scan-ports';
       flex-direction: column;
       gap: 0.3rem;
       flex: 1 1 14rem;
+      min-width: 0;
     }
     .field label {
       margin: 0;
     }
     select {
+      max-width: 100%;
       padding: 0.7rem 0.6rem;
       border: 1px solid var(--border);
       border-radius: 0.5rem;
@@ -301,8 +303,37 @@ import { ScanPorts } from './scan-ports';
       padding: 0.3rem 0.6rem;
     }
     @media (max-width: 480px) {
-      .col-open {
-        display: none;
+      .history,
+      .history tbody {
+        display: block;
+      }
+      .history thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      .history tr {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        padding: 0.5rem 0;
+        border-top: 1px solid var(--border);
+      }
+      .history td {
+        border: 0;
+        min-width: 0;
+        padding: 0.3rem;
+      }
+      .history .col-open::after {
+        content: ' open';
+      }
+      .history .actions {
+        grid-column: span 2;
+        justify-content: start;
+      }
+      .actions button {
+        min-height: 40px;
       }
       .card {
         padding: 1rem;

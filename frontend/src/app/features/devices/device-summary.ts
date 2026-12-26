@@ -1,55 +1,14 @@
 import { Component, computed, input, output } from '@angular/core';
 
 import { Device } from '../../core/device.models';
-import { DeviceFilter, NO_FILTER } from './device-filter';
+import { DeviceFilter, NO_FILTER, isFiltering } from './device-filter';
 
-/** How recently a device must have first appeared to count as new. */
-export const NEW_DEVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
-
-/** The counts shown above the device table. */
-export interface DeviceCounts {
-  total: number;
-  online: number;
-  offline: number;
-  recentlyAdded: number;
-  needsReview: number;
-}
-
-/**
- * Count devices for the summary tiles. `now` is passed in so the "new in the
- * last 24 hours" count is testable without a clock.
- */
-export function countDevices(devices: Device[], now: number): DeviceCounts {
-  const counts: DeviceCounts = {
-    total: devices.length,
-    online: 0,
-    offline: 0,
-    recentlyAdded: 0,
-    needsReview: 0,
-  };
-  for (const device of devices) {
-    if (device.is_online) {
-      counts.online += 1;
-    } else {
-      counts.offline += 1;
-    }
-    const firstSeen = Date.parse(device.first_seen);
-    // An unparsable timestamp is not evidence that a device is new.
-    if (!Number.isNaN(firstSeen) && now - firstSeen <= NEW_DEVICE_WINDOW_MS) {
-      counts.recentlyAdded += 1;
-    }
-    // Trust the operator set deliberately; "unknown" is the unreviewed default.
-    if (device.trust_level === 'unknown' || device.trust_level === 'suspicious') {
-      counts.needsReview += 1;
-    }
-  }
-  return counts;
-}
+import { countDevices } from './device-counts';
 
 /**
  * Counts for the current inventory, above the device table.
  *
- * Each tile is a button that applies the filter it describes, so the answer to
+ * Each filterable tile is a button that applies the filter it describes, so the answer to
  * "what should I look at?" is one click away rather than a dropdown hunt. The
  * tile matching the active filter is marked pressed, which also makes the
  * current view visible when a filter is set from elsewhere.
@@ -99,6 +58,7 @@ export function countDevices(devices: Device[], now: number): DeviceCounts {
       flex-direction: column;
       gap: 0.15rem;
       width: 100%;
+      height: 100%;
       margin: 0;
       padding: 0.8rem 0.9rem;
       border: 1px solid var(--border);
@@ -147,8 +107,10 @@ export function countDevices(devices: Device[], now: number): DeviceCounts {
         gap: 0.45rem;
       }
       .tile {
-        height: 100%;
         padding: 0.55rem 0.6rem;
+      }
+      .tiles li:last-child {
+        grid-column: span 2;
       }
       .value {
         font-size: 1.22rem;
@@ -178,7 +140,7 @@ export class DeviceSummary {
         value: counts.total,
         tone: '',
         filter: NO_FILTER,
-        active: filter.status === 'all' && filter.trust === 'all',
+        active: !isFiltering(filter),
       },
       {
         key: 'online',
@@ -209,8 +171,8 @@ export class DeviceSummary {
         label: 'Unknown or suspicious',
         value: counts.needsReview,
         tone: counts.needsReview ? 'warn' : '',
-        filter: { ...NO_FILTER, trust: 'unknown' as const },
-        active: filter.trust === 'unknown' || filter.trust === 'suspicious',
+        filter: { ...NO_FILTER, trust: 'review' as const },
+        active: filter.trust === 'review',
       },
     ];
   });

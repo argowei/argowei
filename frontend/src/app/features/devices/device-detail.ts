@@ -23,10 +23,6 @@ import { DeviceScans } from './device-scans';
 import { NameSources } from './name-sources';
 import { TypeEvidence } from './type-evidence';
 
-/** Tabs that later features will fill in (DNS, CVEs, policy). */
-const FUTURE_TABS = ['DNS', 'CVEs', 'Policy'];
-
-/** The sections a device page has today. */
 const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'scans', label: 'Scans' },
@@ -77,14 +73,11 @@ type Tab = (typeof TABS)[number]['id'];
               [attr.aria-controls]="'panel-' + t.id"
               [attr.aria-selected]="tab() === t.id"
               [class.active]="tab() === t.id"
+              [attr.tabindex]="tab() === t.id ? 0 : -1"
+              (keydown)="navigateTab($event, $index)"
               (click)="tab.set(t.id)"
             >
               {{ t.label }}
-            </button>
-          }
-          @for (tab of futureTabs; track tab) {
-            <button type="button" role="tab" class="tab" disabled title="Coming soon">
-              {{ tab }}
             </button>
           }
         </div>
@@ -277,6 +270,7 @@ type Tab = (typeof TABS)[number]['id'];
     .tab {
       margin: 0;
       padding: 0.5rem 0.9rem;
+      min-height: 44px;
       border: 0;
       border-bottom: 2px solid transparent;
       border-radius: 0;
@@ -289,19 +283,19 @@ type Tab = (typeof TABS)[number]['id'];
       color: var(--text);
       border-bottom-color: var(--accent);
     }
-    .tab:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
+    .tab:focus-visible {
+      outline-offset: -3px;
     }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
       gap: 1rem;
       align-items: start;
     }
     .card {
       width: auto;
-      padding: 1.4rem;
+      padding: clamp(0.95rem, 3vw, 1.4rem);
+      overflow-wrap: anywhere;
       border: 1px solid var(--border);
       border-radius: 0.8rem;
       background: var(--bg-card);
@@ -365,12 +359,25 @@ export class DeviceDetail {
   /** The `:id` route parameter (bound through `withComponentInputBinding`). */
   readonly id = input.required<string>();
 
-  protected readonly futureTabs = FUTURE_TABS;
   protected readonly tabs = TABS;
   protected readonly tab = signal<Tab>('overview');
   protected readonly trustLevels = TRUST_LEVELS;
   protected readonly deviceTypes = DEVICE_TYPES;
   protected readonly typeLabels = DEVICE_TYPE_LABELS;
+
+  protected navigateTab(event: KeyboardEvent, index: number): void {
+    const next = new Map([
+      ['ArrowRight', (index + 1) % TABS.length],
+      ['ArrowLeft', (index + TABS.length - 1) % TABS.length],
+      ['Home', 0],
+      ['End', TABS.length - 1],
+    ]).get(event.key);
+    if (next === undefined) return;
+    event.preventDefault();
+    this.tab.set(TABS[next].id);
+    const list = (event.currentTarget as HTMLButtonElement).parentElement;
+    list?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next].focus();
+  }
 
   protected readonly device = signal<Device | null>(null);
   protected readonly groups = signal<Group[]>([]);

@@ -1,3 +1,4 @@
+@import './app/features/overview/panels.css';
 @import './app/features/topology/topology.css';
 
 :root {
@@ -10,33 +11,33 @@
     BlinkMacSystemFont,
     'Segoe UI',
     sans-serif;
-  /* Slate surfaces with the owl's electric blue as the accent. */
-  --bg: #18202b;
-  --bg-card: #1e2733;
-  --sidebar: #141b24;
-  --bg-raised: #25303e;
-  --bg-hover: #2a3545;
-  --grid-dot: #2b3544;
-  --bg-input: #161d27;
-  --border: #2d3847;
+  /* Neutral surfaces keep the owl blue distinct from status colours. */
+  --bg: #101218;
+  --bg-card: #191c24;
+  --sidebar: #13161d;
+  --bg-raised: #20242e;
+  --bg-hover: #282e3b;
+  --grid-dot: #282e39;
+  --bg-input: #12151c;
+  --border: #2a2f3b;
   --line: var(--border);
-  --line-strong: #3b475a;
-  --map: #151c26;
-  --text: #e9eef5;
-  --muted: #98a4b5;
-  --accent: #3d8fe6;
-  --accent-strong: #1f6fd1;
-  --accent-text: #b9d6f5;
-  --accent-surface: #182a40;
-  --accent-border: #285589;
-  --live: #3ecf8e;
-  --live-surface: #3ecf8e1f;
-  --gateway: #f2b75b;
+  --line-strong: #41495b;
+  --map: #12151b;
+  --text: #eef1f8;
+  --muted: #a2acbe;
+  --accent: #85b1ff;
+  --accent-strong: #3563cc;
+  --accent-text: #c4daff;
+  --accent-surface: #1e2b43;
+  --accent-border: #365997;
+  --live: #51d4a0;
+  --live-surface: #51d4a01f;
+  --gateway: #efb55e;
   --snapshot: #7d8ba0;
-  --danger: #f2797b;
-  --warn: #f2b75b;
+  --danger: #fa858e;
+  --warn: #efb55e;
   --radius: 12px;
-  --shadow: 0 1px 2px #0000003d, 0 8px 24px #00000029;
+  --shadow: 0 3px 10px #00000012;
   color: var(--text);
   background: var(--bg);
 }
@@ -176,8 +177,9 @@ button.secondary {
 }
 
 .pill.trust-trusted {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--live);
+  background: var(--live-surface);
+  border-color: #51d4a054;
 }
 .pill.trust-restricted {
   color: var(--warn);
@@ -240,8 +242,8 @@ body {
   font-size: 0.9rem;
 }
 main :is(h1, .page-head h1, .head h1) {
-  font-size: clamp(1.75rem, 3.2vw, 2.4rem);
-  font-weight: 690;
+  font-size: clamp(1.65rem, 2.4vw, 2rem);
+  font-weight: 670;
   letter-spacing: -0.04em;
   line-height: 1.15;
 }
@@ -269,10 +271,7 @@ button.secondary:hover:enabled {
   border-color: var(--line-strong);
   background: var(--bg-hover);
 }
-.pill.trust-trusted {
-  color: var(--live);
-  border-color: var(--live);
-}
+
 main .table-wrap {
   background: var(--bg-card);
 }
@@ -307,10 +306,9 @@ main .page-head .page-description {
   }
 }
 
-/* Polish layer: calmer surfaces, soft depth, no stray underlines. */
 /* Zero specificity: any component's own button styling wins, so tabs and icon buttons keep their look. */
 :where(button:not(.secondary)):where(:hover:enabled) {
-  background: #2a7de0;
+  background: #3e6ddd;
 }
 button.secondary {
   border-radius: 8px;
@@ -324,17 +322,14 @@ select {
 input:focus,
 select:focus,
 textarea:focus {
-  border-color: var(--accent-border);
-  box-shadow: 0 0 0 3px #1f6fd140;
-  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px #3563cc40;
 }
 .pill {
   background: var(--bg-raised);
   border-color: var(--line);
 }
-.pill.trust-trusted {
-  background: var(--live-surface);
-}
+
 .state {
   border-color: var(--line-strong);
   background: var(--bg-card);
@@ -349,29 +344,15 @@ main .table-wrap {
 }
 main .table-wrap thead th,
 main .table-wrap thead th button {
-  font-size: 0.74rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.sidebar {
-  background: linear-gradient(180deg, #17202b, var(--sidebar));
-}
-.brand img {
-  box-shadow:
-    0 0 0 1px var(--accent-border),
-    0 0 18px #1f6fd140;
-}
-.health {
-  color: var(--danger);
-}
-.health.online {
-  color: var(--live);
+  font-size: 0.775rem;
+  font-weight: 550;
+  letter-spacing: 0.01em;
 }
 .health .dot {
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 20%, transparent);
 }
 ::selection {
-  background: #1f6fd166;
+  background: #3563cc66;
 }
 
 app-device-list .filter-toggle {
@@ -424,27 +405,47 @@ html:has(.navigation-drawer[open]) {
   overflow: hidden;
 }
 
-/* Shell motion: the rail glides like FedSim's sidebar instead of snapping.
-   --rail-width is registered so the browser can interpolate it. */
+/* Register the rail width so it can animate between the two layouts. */
 @property --rail-width {
   syntax: '<length>';
   inherits: true;
-  initial-value: 202px;
+  initial-value: 216px;
 }
 .workspace.signed-in {
   transition: --rail-width 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.workspace .nav-group {
+  margin: 0.4rem 0.65rem 0.35rem;
+  color: var(--muted);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.095em;
+  font-weight: 600;
+}
+.workspace .nav-group:not(:first-child) {
+  margin-top: 1.55rem;
+}
+.workspace.sidebar-collapsed .sidebar .nav-group {
+  height: 1px;
+  overflow: hidden;
+  color: transparent;
+  margin: 0.6rem 0;
+  background: var(--border);
+}
+.workspace.sidebar-collapsed .sidebar .nav-group:first-child {
+  display: none;
+}
 /* Fixed icon column: icons and logo stay put while the rail resizes. */
 .workspace.signed-in .sidebar nav a {
-  padding-inline: 8px;
   overflow: hidden;
   transition:
     background 0.15s,
     color 0.15s;
 }
 .workspace.signed-in .sidebar :is(.sidebar-heading, .sidebar-content, .account) {
+  flex-shrink: 0;
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 .sidebar :is(.nav-label, .brand span) {
   transition: opacity 160ms ease;

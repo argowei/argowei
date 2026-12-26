@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { EMPTY, catchError, map, of, switchMap } from 'rxjs';
+import { EMPTY, catchError, map, of, switchMap, tap } from 'rxjs';
 
 import { ALERT_POLL_MS, AlertsService } from './core/alerts.service';
 import { AuthService } from './core/auth.service';
@@ -44,6 +44,21 @@ interface HealthResponse {
       @if (username()) {
         <ng-template #navigation>
           <nav aria-label="Workspace">
+            <span class="nav-group" aria-hidden="true">Network</span>
+            <a
+              routerLink="/overview"
+              routerLinkActive="active"
+              ariaCurrentWhenActive="page"
+              title="Overview"
+              (click)="closeMobileNavigation()"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                <rect x="14" y="14" width="7" height="7" rx="1.5" /></svg
+              ><span class="nav-label">Overview</span>
+            </a>
             <a
               routerLink="/devices"
               routerLinkActive="active"
@@ -83,6 +98,7 @@ interface HealthResponse {
                 <path d="m12 12 7-7" /></svg
               ><span class="nav-label">Discovery</span>
             </a>
+            <span class="nav-group" aria-hidden="true">Monitoring</span>
             <a
               routerLink="/alerts"
               routerLinkActive="active"
@@ -156,7 +172,7 @@ interface HealthResponse {
         <ng-template #brand>
           <a
             class="brand"
-            routerLink="/devices"
+            routerLink="/overview"
             aria-label="Argowei"
             (click)="closeMobileNavigation()"
           >
@@ -279,10 +295,18 @@ export class App {
     // and signing out stops it: switchMap drops the old loop on every change.
     toObservable(this.username)
       .pipe(
+        tap(() => this.alerts.status.set(null)),
         switchMap((name) =>
           name
             ? poll(this.alertPollMs).pipe(
-                switchMap(() => this.alerts.loadStatus().pipe(catchError(() => EMPTY))),
+                switchMap(() =>
+                  this.alerts.loadStatus().pipe(
+                    catchError(() => {
+                      this.alerts.status.set(null);
+                      return EMPTY;
+                    }),
+                  ),
+                ),
               )
             : EMPTY,
         ),

@@ -1,6 +1,6 @@
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { BehaviorSubject, Subject, catchError, forkJoin, map, merge, of, switchMap } from 'rxjs';
 
 import { describeApiError } from '../../core/api-error';
@@ -15,6 +15,7 @@ import {
   evidenceLabel,
 } from '../../core/observations.service';
 import { poll } from '../../core/poll';
+import { downloadText } from '../../shared/download';
 import { StatusIndicator } from '../../shared/status-indicator';
 import { TimeAgoPipe } from '../../shared/time-ago.pipe';
 import {
@@ -23,6 +24,7 @@ import {
   SortDirection,
   SortKey,
   filterDevices,
+  inventoryFacets,
   sortDevices,
 } from './device-filter';
 import { DeviceSummary } from './device-summary';
@@ -115,6 +117,9 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
             <label for="trust">Trust</label>
             <select id="trust" (change)="setTrust($event)">
               <option value="all" [selected]="filter().trust === 'all'">All</option>
+              <option value="review" [selected]="filter().trust === 'review'">
+                Unknown or suspicious
+              </option>
               @for (level of trustLevels; track level) {
                 <option [value]="level" [selected]="filter().trust === level">{{ level }}</option>
               }
@@ -311,6 +316,12 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
     .live-conflict {
       color: var(--warn);
     }
+    th.name,
+    .col-group,
+    .col-ip {
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
     .col-live {
       font-size: 0.8rem;
       color: var(--muted);
@@ -335,7 +346,7 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
     }
     .page-head h1 {
       margin: 0;
-      font-size: 1.6rem;
+      font-size: clamp(1.65rem, 2.4vw, 2rem);
     }
     .filters {
       display: flex;
@@ -348,17 +359,19 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
       display: flex;
       flex-direction: column;
       gap: 0.3rem;
-      min-width: 8rem;
+      min-width: 7rem;
     }
     .field.grow {
       flex: 1 1 14rem;
-      max-width: 35rem;
+    }
+    .field:not(.grow) {
+      max-width: 11rem;
     }
     .field label {
       margin: 0;
     }
     select {
-      padding: 0.7rem 0.6rem;
+      padding: 0.66rem 0.55rem;
       border: 1px solid var(--border);
       border-radius: 0.5rem;
       background: var(--bg-input);
@@ -522,6 +535,8 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
 })
 export class DeviceList {
   private readonly api = inject(DevicesService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly pollMs = inject(DEVICE_POLL_MS);
 
   protected readonly trustLevels = TRUST_LEVELS;
@@ -589,6 +604,10 @@ export class DeviceList {
   private snapshotLoadedAt: string | null = null;
 
   constructor() {
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
+      const { status, trust } = inventoryFacets(params.get('status'), params.get('trust'));
+      this.filter.update((current) => ({ ...current, status, trust }));
+    });
     this.observations
       .watch(this.paused)
       .pipe(takeUntilDestroyed())
@@ -652,14 +671,7 @@ export class DeviceList {
       filter: this.filter(),
       sort: this.sort(),
     });
-    const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `argowei-inventory-${now.slice(0, 10)}.json`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    downloadText(`argowei-inventory-${now.slice(0, 10)}.json`, 'application/json', data);
   }
 
   protected setQuery(event: Event): void {
@@ -668,12 +680,12 @@ export class DeviceList {
 
   protected setStatus(event: Event): void {
     const value = (event.target as HTMLSelectElement).value as DeviceFilter['status'];
-    this.filter.update((f) => ({ ...f, status: value }));
+    this.setFacets({ ...this.filter(), status: value });
   }
 
   protected setTrust(event: Event): void {
     const value = (event.target as HTMLSelectElement).value as DeviceFilter['trust'];
-    this.filter.update((f) => ({ ...f, trust: value }));
+    this.setFacets({ ...this.filter(), trust: value });
   }
 
   protected setType(event: Event): void {
@@ -688,7 +700,21 @@ export class DeviceList {
   }
 
   protected clearFilters(): void {
-    this.filter.set(NO_FILTER);
+    this.setFacets(NO_FILTER);
+  }
+
+  /** Preserve shareable facets across reloads. Free-text searches can contain
+   * private names and addresses, so they stay in memory. */
+  private setFacets(next: DeviceFilter): void {
+    this.filter.set(next);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: {
+        status: next.status === 'all' ? null : next.status,
+        trust: next.trust === 'all' ? null : next.trust,
+      },
+      replaceUrl: true,
+    });
   }
 
   /**
@@ -697,7 +723,8 @@ export class DeviceList {
    * list in a filter the tile gives no way back out of.
    */
   protected applyFilter(next: DeviceFilter): void {
-    this.filter.update((current) =>
+    const current = this.filter();
+    this.setFacets(
       current.status === next.status && current.trust === next.trust ? NO_FILTER : next,
     );
   }
