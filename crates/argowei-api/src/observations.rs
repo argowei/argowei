@@ -46,8 +46,8 @@ impl ObservationCache {
 struct Kernel {
     checked_at: Option<DateTime<Utc>>,
     neighbors: Option<Vec<Neighbor>>,
-    ipv4_default_routes: Option<Vec<Gateway>>,
-    ipv6_default_routes: Option<Vec<Gateway>>,
+    ipv4_default_routes: Option<Vec<DefaultRoute>>,
+    ipv6_default_routes: Option<Vec<DefaultRoute>>,
     sockets: Option<Vec<Socket>>,
     interfaces: Vec<Interface>,
 }
@@ -62,9 +62,25 @@ struct Neighbor {
 }
 
 #[derive(Deserialize)]
-struct Gateway {
+struct NextHop {
     dev: Option<String>,
     gateway: Option<IpAddr>,
+}
+
+#[derive(Deserialize)]
+struct DefaultRoute {
+    #[serde(flatten)]
+    top_level: NextHop,
+    #[serde(default)]
+    nexthops: Vec<NextHop>,
+}
+
+impl DefaultRoute {
+    fn gateways(&self) -> impl Iterator<Item = (&str, IpAddr)> {
+        std::iter::once(&self.top_level)
+            .chain(&self.nexthops)
+            .filter_map(|hop| Some((hop.dev.as_deref()?, hop.gateway?.to_canonical())))
+    }
 }
 
 #[derive(Deserialize)]
@@ -152,8 +168,8 @@ impl Kernel {
         }
         let (neighbors, v4, v6, addresses, sockets) = tokio::join!(
             ip(&["-j", "neigh", "show"]),
-            ip::<Vec<Gateway>>(&["-j", "-4", "route", "show", "default"]),
-            ip::<Vec<Gateway>>(&["-j", "-6", "route", "show", "default"]),
+            ip::<Vec<DefaultRoute>>(&["-j", "-4", "route", "show", "default"]),
+            ip::<Vec<DefaultRoute>>(&["-j", "-6", "route", "show", "default"]),
             ip(&["-j", "addr", "show"]),
             read("ss", &["-Htn", "state", "established"]),
         );
@@ -286,7 +302,7 @@ fn correlate(
         .iter()
         .chain(&kernel.ipv6_default_routes)
         .flatten()
-        .filter_map(|row| Some((row.dev.as_deref()?, row.gateway?.to_canonical())))
+        .flat_map(DefaultRoute::gateways)
         .collect();
     let mut known = BTreeMap::new();
     for row in &rows {
@@ -458,6 +474,62 @@ mod tests {
         assert!(!snapshot.interfaces[1].devices[&2].gateway);
         assert_eq!(snapshot.interfaces[1].devices[&2].tcp_sessions, Some(0));
         assert!(!lan0.contains_key(&4));
+    }
+
+    #[test]
+    fn multipath_default_route_matches_each_gateway_on_its_own_interface() {
+        let first = "02:00:00:00:00:01";
+        let second = "02:00:00:00:00:02";
+        let other = "02:00:00:00:00:03";
+        // iproute2 6.19: ip -j -4 route show default
+        let routes = br#"[{"dst":"default","nexthops":[{"gateway":"192.0.2.1","dev":"d0"},{"gateway":"198.51.100.1","dev":"d1"}]}]"#;
+        let kernel = Kernel {
+            checked_at: Some(Utc::now()),
+            neighbors: serde_json::from_value(json!([
+                {"dev":"d0","dst":"192.0.2.1","lladdr":first,"state":["REACHABLE"]},
+                {"dev":"d1","dst":"198.51.100.1","lladdr":second,"state":["STALE"]},
+                {"dev":"d0","dst":"198.51.100.1","lladdr":other,"state":["REACHABLE"]}
+            ]))
+            .unwrap(),
+            ipv4_default_routes: serde_json::from_slice(routes).unwrap(),
+            ipv6_default_routes: Some(vec![]),
+            sockets: Some(vec![]),
+            ..Kernel::default()
+        };
+        let snapshot = correlate(
+            vec!["d0".into(), "d1".into()],
+            vec![
+                stored(1, "d0", "192.0.2.1", first),
+                stored(2, "d1", "198.51.100.1", second),
+                stored(3, "d0", "198.51.100.1", other),
+            ],
+            &kernel,
+        );
+        assert!(snapshot.sources.ipv4_default_routes && snapshot.sources.ipv6_default_routes);
+        assert!(snapshot.interfaces[0].devices[&1].gateway);
+        assert!(snapshot.interfaces[1].devices[&2].gateway);
+        assert!(!snapshot.interfaces[0].devices[&3].gateway);
+    }
+
+    #[test]
+    fn ipv6_routes_require_an_interface_and_address_on_the_same_hop() {
+        let routes: Vec<DefaultRoute> = serde_json::from_value(json!([
+            {"dev":"d0","gateway":"fe80::1"},
+            {"nexthops":[
+                {"dev":"d1","gateway":"fe80::1","weight":2},
+                {"dev":"d2"},
+                {"gateway":"fe80::2"}
+            ]}
+        ]))
+        .unwrap();
+        let gateway = "fe80::1".parse::<IpAddr>().unwrap();
+        assert_eq!(
+            routes
+                .iter()
+                .flat_map(DefaultRoute::gateways)
+                .collect::<Vec<_>>(),
+            [("d0", gateway), ("d1", gateway)]
+        );
     }
 
     #[test]
