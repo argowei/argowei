@@ -131,9 +131,20 @@ fn parse_destination(secret: &str) -> Option<Uri> {
     if host.is_empty() {
         return None;
     }
-    // http::Uri also accepts non-numeric and out-of-range ports.
-    if host != authority.as_str() && !matches!(authority.port_u16(), Some(1..)) {
-        return None;
+    // Uri::host stops at ']' while port_u16 reads from the final colon.
+    // Validate the entire authority so a connector cannot discard a suffix.
+    if let Some(literal) = host.strip_prefix('[') {
+        literal
+            .strip_suffix(']')?
+            .parse::<std::net::Ipv6Addr>()
+            .ok()?;
+    }
+    let suffix = authority.as_str().strip_prefix(host)?;
+    if !suffix.is_empty() {
+        let port = suffix.strip_prefix(':')?;
+        if !port.bytes().all(|byte| byte.is_ascii_digit()) || port.parse::<u16>().ok()? == 0 {
+            return None;
+        }
     }
     Some(uri)
 }
