@@ -209,8 +209,8 @@ enforcement.
 
 ## 4. Database backup and recovery
 
-The database contains inventory, scan history, account hashes and audit
-records. Create backups with private file permissions and store a protected
+The database contains inventory, scan and assessment history, account hashes
+and audit records. Create backups with private file permissions and store a protected
 copy outside the database host. Keep the matching Argowei revision and
 deployment configuration with your recovery records. The logical archive
 covers one database. PostgreSQL roles and server settings require their own

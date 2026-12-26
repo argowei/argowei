@@ -319,10 +319,11 @@ changes elsewhere. When port evidence expires, the tab hides the old score
 until the next read. Pending edits on **Overview** do not affect the score.
 
 With an active session, `GET /api/devices/{id}/risk` computes a review score
-from one read-only database snapshot. It starts no scans, stores no scores
-and changes no access decisions. The response includes `evaluated_at`, the
-current trust level, effective `weights`, signed contributions, measurement gaps and up to two
-completed scan IDs with start and finish times, newest first.
+from one read-only database snapshot. Reading it starts no scans and adds
+no history entries. Scores never change access decisions. The response
+includes `evaluated_at`, the current trust level, effective `weights`, signed
+contributions, measurement gaps and up to two completed scan IDs with
+start and finish times, newest first.
 
 | Signal | Default points | Evidence |
 | --- | ---: | --- |
@@ -383,6 +384,31 @@ Restart the API or recreate the Compose backend after changes. Reopen
 `weights` with the signed `contributions` when comparing observations across
 deployments. The same observations can produce different totals under
 different weights.
+
+### Assessment history
+
+With an active session, `GET /api/devices/{id}/risk/history` returns the last
+50 saved assessments for one device, newest ID first. The response contains
+`limit` and `items`. A known device with no snapshots has an empty list.
+An unknown device returns HTTP 404.
+
+Each item has an `id`, a `reason`, a `schema_version` (currently 1) and a
+`review` with the same fields as the current assessment. Read its
+`evaluated_at`, signed contributions, gaps, weights and scan IDs together.
+Changing the weights or retiring a signal leaves earlier assessments intact.
+Snapshots exclude addresses, labels, notes, service details and raw XML.
+Deleting a device also removes its snapshots.
+
+History begins after the upgrade. A saved trust change (`trust_changed`)
+or a completed port scan (`scan_completed`) triggers an assessment even if
+the total stays the same. Failed and cancelled scans supply no measurement.
+The API logs a warning if it cannot save a snapshot and can still commit the
+underlying event. This bounded history can have gaps.
+
+Use the current endpoint for decisions. Discovery, address reassignment,
+expiry and configuration changes can change the next live score without
+creating a separate history entry. The dashboard currently shows the live
+assessment only.
 
 ## Device type
 

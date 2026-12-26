@@ -10,9 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use argowei_api::scans::ScanConfig;
+use argowei_api::{auth::AuthState, routes, state::AppState};
+use argowei_core::risk::Weights;
 use axum::http::{Method, StatusCode};
 use common::*;
 use serde_json::{json, Value};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
 
 /// A stand-in nmap that prints `next.xml`.
@@ -97,8 +100,7 @@ async fn setup(pool: PgPool, replay: &Replay) -> (Harness, String, i32) {
     (h, cookie, device)
 }
 
-/// Runs one scan to completion and returns its id.
-async fn completed_scan(h: &Harness, cookie: &str, device: i32, profile: &str) -> i64 {
+async fn queue_scan(h: &Harness, cookie: &str, device: i32, profile: &str) -> i64 {
     let reply = send(
         &h.app,
         Method::POST,
@@ -108,7 +110,12 @@ async fn completed_scan(h: &Harness, cookie: &str, device: i32, profile: &str) -
     )
     .await;
     assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.body);
-    let id = reply.body["id"].as_i64().unwrap();
+    reply.body["id"].as_i64().unwrap()
+}
+
+/// Runs one scan to completion and returns its id.
+async fn completed_scan(h: &Harness, cookie: &str, device: i32, profile: &str) -> i64 {
+    let id = queue_scan(h, cookie, device, profile).await;
     let started = Instant::now();
     loop {
         let scan = send(
@@ -151,6 +158,164 @@ async fn diff(h: &Harness, cookie: &str, query: &str) -> Reply {
         None,
     )
     .await
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn completed_scans_capture_the_active_policy_and_retire_old_port_evidence(pool: PgPool) {
+    let replay = Replay::new();
+    let (mut h, cookie) = admin(pool).await;
+    let weights = Weights {
+        new_open_port: 31,
+        ..Weights::default()
+    };
+    h.app = routes::router(
+        AppState::new(h.pool.clone(), AuthState::new(false, minutes(60)))
+            .with_risk_weights(weights)
+            .with_scan_config(replay.config()),
+    );
+    let mac = "02:00:00:00:00:01";
+    scan(&h, &[host(10, mac)], chrono::Utc::now() - minutes(10)).await;
+    let device = device_json(&h, &cookie, mac).await["id"].as_i64().unwrap() as i32;
+
+    replay.next("80", &[(80, "closed", "", "", "")]);
+    let first = completed_scan(&h, &cookie, device, "quick").await;
+    replay.next("80", &[(80, "open", "http", "private fixture", "1.0")]);
+    let second = completed_scan(&h, &cookie, device, "quick").await;
+    let third = completed_scan(&h, &cookie, device, "quick").await;
+
+    let path = format!("/api/devices/{device}/risk/history");
+    let reply = send(&h.app, Method::GET, &path, Some(&cookie), None).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let items = reply.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    for (item, (id, score)) in items.iter().zip([(third, 20), (second, 51), (first, 20)]) {
+        assert_eq!(item["reason"], "scan_completed");
+        let review = &item["review"];
+        assert_eq!(review["scans"][0]["id"], id);
+        assert_eq!(review["score"], score);
+        assert_eq!(review["weights"]["new_open_port"], 31);
+    }
+    let change = &items[1]["review"];
+    assert_eq!(change["scans"][1]["id"], first);
+    assert_eq!(
+        change["contributions"][1],
+        json!({"signal":"new_open_port","points":31})
+    );
+    assert!(change["ports_expire_at"].is_string());
+    assert_eq!(
+        items[2]["review"]["unavailable_reason"],
+        "insufficient_history"
+    );
+    for private in [mac, "192.168.1.10", "private fixture", "nmaprun"] {
+        assert!(!reply.body.to_string().contains(private));
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn waiting_trust_edit_sees_the_completed_scan_even_under_repeatable_read(
+    options: PgPoolOptions,
+    connection: PgConnectOptions,
+) {
+    let pool = options
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query(
+                    "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+                )
+                .execute(conn)
+                .await?;
+                Ok(())
+            })
+        })
+        .connect_with(connection)
+        .await
+        .unwrap();
+    let replay = Replay::new();
+    let (h, cookie, device) = setup(pool, &replay).await;
+    patch_device(&h, &cookie, device, json!({"trust_level":"normal"})).await;
+    sqlx::query(
+        "INSERT INTO device_risk_history (device_id, reason, review) \
+         SELECT device_id, reason, review FROM device_risk_history CROSS JOIN generate_series(1,48)",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(count(&h.pool, "device_risk_history").await, 49);
+
+    // Hold the scan at its history insert, then let the trust edit queue
+    // behind its device lock. Observe the actual waits before releasing it.
+    let mut gate = h.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE device_risk_history IN SHARE MODE")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
+    replay.next("80", &[(80, "closed", "", "", "")]);
+    let scan_id = queue_scan(&h, &cookie, device, "quick").await;
+    let writer = blocked_writer(&mut gate, pid).await;
+    let (edit, ()) = tokio::join!(
+        patch_device(&h, &cookie, device, json!({"trust_level":"trusted"})),
+        async {
+            blocked_writer(&mut gate, writer).await;
+            gate.commit().await.unwrap();
+        }
+    );
+    assert_eq!(edit.status, StatusCode::OK);
+    assert_eq!(count(&h.pool, "device_risk_history").await, 50);
+    let latest: Value = sqlx::query_scalar(
+        "SELECT review FROM device_risk_history WHERE reason = 'trust_changed' \
+         ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(latest["trust_level"], "trusted");
+    assert_eq!(latest["scans"][0]["id"], scan_id);
+    h.pool.close().await;
+}
+
+async fn blocked_writer(gate: &mut sqlx::PgTransaction<'_>, blocker: i32) -> i32 {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let pid = sqlx::query_scalar(
+                "SELECT pid FROM pg_locks WHERE NOT granted \
+                AND $1 = ANY(pg_blocking_pids(pid))",
+            )
+            .bind(blocker)
+            .fetch_optional(&mut **gate)
+            .await
+            .unwrap();
+            if let Some(pid) = pid {
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a competing writer should wait for the lock")
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_history_write_error_preserves_the_scan_and_its_event(pool: PgPool) {
+    let replay = Replay::new();
+    let (h, cookie, device) = setup(pool, &replay).await;
+    sqlx::query("ALTER TABLE device_risk_history ADD CONSTRAINT reject_insert CHECK (false)")
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    replay.next("80", &[(80, "open", "http", "", "")]);
+    let id = completed_scan(&h, &cookie, device, "quick").await;
+    assert_eq!(count(&h.pool, "device_risk_history").await, 0);
+    assert_eq!(count(&h.pool, "scan_ports").await, 1);
+    let event: Value =
+        sqlx::query_scalar("SELECT payload FROM events WHERE type = 'scan.completed'")
+            .fetch_one(&h.pool)
+            .await
+            .unwrap();
+    assert_eq!(event["scan_id"], id);
 }
 
 #[sqlx::test(migrations = "../../migrations")]

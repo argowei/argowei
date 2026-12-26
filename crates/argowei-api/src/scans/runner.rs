@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use argowei_collector::nmap::{self, NmapRun};
+use argowei_core::risk::Weights;
 use argowei_core::scan_profile::ScanProfile;
 use argowei_core::scan_target::ScanTargets;
 use sqlx::PgPool;
@@ -83,6 +84,7 @@ pub struct ScanJob {
 #[derive(Clone)]
 pub struct ScanRunner {
     inner: Arc<Inner>,
+    pub(crate) risk_weights: Weights,
 }
 
 struct Inner {
@@ -96,6 +98,7 @@ impl ScanRunner {
     pub fn new(config: ScanConfig) -> Self {
         let slots = Arc::new(Semaphore::new(config.concurrency.max(1)));
         Self {
+            risk_weights: Weights::default(),
             inner: Arc::new(Inner {
                 config,
                 slots,
@@ -164,9 +167,11 @@ impl ScanRunner {
 
         let outcome = execute(&self.inner.config.nmap_path, &args, limit, &mut cancelled).await;
         let stored = match outcome {
-            Ok((run, xml)) => store::store_result(db, &finished, &run, &xml)
-                .await
-                .map(|_| ()),
+            Ok((run, xml)) => {
+                store::store_result_with_weights(db, &finished, &run, &xml, self.risk_weights)
+                    .await
+                    .map(|_| ())
+            }
             // The cancel request stored the outcome already.
             Err(RunError::Cancelled) => Ok(()),
             Err(error) => fail(db, &finished, &error).await,
