@@ -168,6 +168,15 @@ describe('DeviceList', () => {
       expect(document.activeElement).toBe(search);
     });
 
+    it('follows a newly focused device that moves before the next paint', async () => {
+      const r = await render();
+      link(r, tv.id).focus();
+      await refresh(r, [tv, printer, { ...phone, last_seen: '2026-01-01T13:00:00Z' }], () =>
+        link(r, phone.id).focus(),
+      );
+      expect(document.activeElement).toBe(link(r, phone.id));
+    });
+
     it('does not focus an unrelated replacement at the same position', async () => {
       const r = await render([printer]);
       link(r, printer.id).focus();

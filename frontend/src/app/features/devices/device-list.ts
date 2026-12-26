@@ -5,8 +5,10 @@ import {
   Injector,
   afterNextRender,
   computed,
+  effect,
   inject,
   signal,
+  untracked,
   viewChild,
   viewChildren,
 } from '@angular/core';
@@ -693,6 +695,10 @@ export class DeviceList {
   private snapshotLoadedAt: string | null = null;
 
   constructor() {
+    effect(() => {
+      this.devices();
+      untracked(() => this.preserveProfileFocus());
+    });
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
       const { status, trust } = inventoryFacets(params);
       this.filter.update((current) => ({ ...current, status, trust }));
@@ -723,7 +729,6 @@ export class DeviceList {
       )
       .subscribe((result) => {
         if (result.ok) {
-          this.preserveProfileFocus();
           this.devices.set(result.devices);
           this.groups.set(result.groups);
           this.snapshotLoadedAt = new Date().toISOString();
@@ -799,8 +804,8 @@ export class DeviceList {
     this.setFacets({ ...this.filter(), [key]: 'all' });
   }
 
-  // Moving a keyed row can detach its focused link. Use the original reading
-  // order if the device disappears, even when the new result is sorted differently.
+  // Capture focus just before Angular reconciles the rows. The reader can
+  // still tab to a different device after the HTTP response arrives.
   private preserveProfileFocus(): void {
     const active = document.activeElement;
     if (!(active instanceof HTMLAnchorElement)) return;
@@ -813,6 +818,7 @@ export class DeviceList {
     afterNextRender(
       () => {
         if (document.activeElement !== document.body) return;
+        // A moved link is connected again. For a removal use the old reading order.
         const target =
           links.slice(index).find((link) => link.isConnected) ??
           links
