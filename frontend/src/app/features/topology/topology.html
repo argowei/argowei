@@ -12,7 +12,8 @@
       <select id="scope"></select
     ></label>
     <label
-      >Find devices <input id="find-device" type="search" placeholder="Name, MAC or IP"
+      >Find devices
+      <input id="find-device" type="search" autocomplete="off" placeholder="Name, MAC or IP"
     /></label>
     <div id="topology-pages" class="topology-pages" hidden>
       <button type="button" class="control" id="previous-page">Previous</button>
@@ -106,6 +107,7 @@
         <a
           id="inventory-link"
           [routerLink]="selectedId() === null ? null : ['/devices', selectedId()]"
+          [info]="visit.profileLink"
           aria-describedby="device-name"
           >Open in inventory <span aria-hidden="true">→</span></a
         >

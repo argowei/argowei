@@ -620,6 +620,13 @@ discovery interfaces in the server's network namespace. The topology links
 devices to their last recorded discovery interface and shows when they were
 seen. It does not derive connections between third-party devices.
 
+After **Open in inventory**, browser Back restores the interface, search
+and selected device when still available. The graph fetches current evidence
+and finds the device's page again, even if the screen width or sort order
+has changed. The dashboard keeps up to eight topology visits in memory per
+signed-in session. It keeps searches out of URLs and browser history state.
+Opening Topology from the menu, reloading or signing in again starts fresh.
+
 With Linux and iproute2 available (included in the API container), Argowei
 reads the neighbor cache, default routes and established local TCP sockets.
 These reads do not send probes or change the interface. A default-route

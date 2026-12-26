@@ -4,10 +4,11 @@ import {
   ElementRef,
   InjectionToken,
   afterNextRender,
+  afterRenderEffect,
   inject,
   signal,
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import {
   BehaviorSubject,
   catchError,
@@ -30,6 +31,7 @@ import {
   evidenceLabel,
 } from '../../core/observations.service';
 import { poll } from '../../core/poll';
+import { TopologyHistory, TopologyVisit } from './topology-history';
 
 interface TopologyRenderer {
   mount(
@@ -40,6 +42,7 @@ interface TopologyRenderer {
       setPaused(value: boolean): void;
     },
     selectDevice: (id: number | null) => void,
+    visit: TopologyVisit,
   ): void;
 }
 
@@ -58,6 +61,7 @@ export const LOAD_TOPOLOGY = new InjectionToken<() => Promise<TopologyRenderer>>
 })
 export class Topology {
   protected readonly selectedId = signal<number | null>(null);
+  protected readonly visit = inject(TopologyHistory).open();
 
   constructor() {
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
@@ -67,6 +71,22 @@ export class Topology {
     const paused = new BehaviorSubject(false);
     const loadGraph = inject(LOAD_TOPOLOGY);
     inject(DestroyRef).onDestroy(() => lifecycle.abort());
+
+    // RouterLink.info is transient. Only a return from this visit's profile
+    // should restore focus, and only if the user hasn't focused another control.
+    const source = inject(Router).currentNavigation()?.previousNavigation?.extras.info;
+    const target = this.visit.deviceId;
+    if (source === this.visit.profileLink && target != null) {
+      const restore = afterRenderEffect(() => {
+        const selected = this.selectedId();
+        if (selected === null) return;
+        restore.destroy();
+        const focus = document.activeElement;
+        if (selected === target && (focus === document.body || focus === host.closest('main'))) {
+          host.querySelector<HTMLElement>('#inventory-link')?.focus();
+        }
+      });
+    }
 
     afterNextRender(() => {
       void loadGraph()
@@ -93,6 +113,7 @@ export class Topology {
               return { setPaused: (value) => paused.next(value) };
             },
             (id) => this.selectedId.set(id),
+            this.visit,
           );
         })
         .catch(() => {
