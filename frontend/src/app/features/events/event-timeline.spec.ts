@@ -61,6 +61,15 @@ describe('EventTimeline', () => {
       (r) => r.url === '/api/events' && check(new URLSearchParams(r.params.toString())),
     );
 
+  const unavailable = (request: TestRequest) =>
+    request.flush({}, { status: 503, statusText: 'Unavailable' });
+
+  function severity(el: HTMLElement, value: string): void {
+    const select = el.querySelector<HTMLSelectElement>('#ev-severity')!;
+    select.value = value;
+    select.dispatchEvent(new Event('change'));
+  }
+
   async function render(
     first: EventPage,
   ): Promise<{ fixture: ComponentFixture<EventTimeline>; el: HTMLElement }> {
@@ -107,15 +116,117 @@ describe('EventTimeline', () => {
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
-    const select = el.querySelector<HTMLSelectElement>('#ev-severity')!;
-    select.value = 'warning';
-    select.dispatchEvent(new Event('change'));
+    severity(el, 'warning');
     listRequest((p) => p.get('device') === '3' && p.get('severity') === 'warning').flush(page([]));
     fixture.detectChanges();
 
     expect(el.textContent).toContain('No event matches these filters.');
     (el.querySelector('.state button') as HTMLButtonElement).click();
     listRequest((p) => !p.has('device') && !p.has('severity')).flush(page([]));
+  });
+
+  it('discards the previous rows and both cursors when a new filter fails', async () => {
+    vi.useFakeTimers();
+    setup(1000);
+    const { fixture, el } = await render(page([event({ id: 9 })], 'c9'));
+    severity(el, 'warning');
+    unavailable(listRequest((p) => p.get('severity') === 'warning'));
+    fixture.detectChanges();
+
+    expect(el.querySelector('li.event')).toBeNull();
+    expect(el.querySelector('button.more')).toBeNull();
+    expect(el.querySelector('.state button')?.textContent).toContain('Retry');
+    await vi.advanceTimersByTimeAsync(1000);
+    listRequest((p) => p.toString() === 'severity=warning').flush(
+      page([event({ id: 5, severity: 'warning' })], 'c5'),
+    );
+    fixture.detectChanges();
+    expect(el.querySelectorAll('li.event')).toHaveLength(1);
+    expect(el.querySelector('.sev-warning')).not.toBeNull();
+    expect(el.querySelector('[role=alert]')).toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    listRequest((p) => p.get('after') === 'c5').flush(page([]));
+    fixture.destroy();
+  });
+
+  it('cancels superseded paging, polling and first-page requests', async () => {
+    vi.useFakeTimers();
+    setup(1000);
+    const { fixture, el } = await render(page([event({ id: 9 })], 'c9'));
+    el.querySelector<HTMLButtonElement>('.more')!.click();
+    const older = listRequest((p) => p.get('before') === 'c9');
+    severity(el, 'warning');
+    const warnings = listRequest((p) => p.get('severity') === 'warning');
+    severity(el, 'critical');
+    listRequest((p) => p.get('severity') === 'critical').flush(page([]));
+    await vi.advanceTimersByTimeAsync(1000);
+    const polling = listRequest((p) => p.get('severity') === 'critical');
+    severity(el, '');
+    const current = listRequest((p) => !p.has('severity'));
+    fixture.destroy();
+    expect(older.cancelled).toBe(true);
+    expect(warnings.cancelled).toBe(true);
+    expect(polling.cancelled).toBe(true);
+    expect(current.cancelled).toBe(true);
+  });
+
+  it('keeps an older-page failure visible through a successful poll until retry', async () => {
+    vi.useFakeTimers();
+    setup(1000);
+    const { fixture, el } = await render(page([event({ id: 9 })], 'c9'));
+    const more = el.querySelector<HTMLButtonElement>('.more')!;
+    more.click();
+    unavailable(listRequest((p) => p.get('before') === 'c9'));
+    await vi.advanceTimersByTimeAsync(1000);
+    listRequest((p) => p.get('after') === 'c9').flush(page([event({ id: 10 })]));
+    fixture.detectChanges();
+    expect(el.querySelector('[role=alert]')?.textContent).toContain('Could not load older events');
+    more.click();
+    listRequest((p) => p.get('before') === 'c9').flush(page([event({ id: 8 })]));
+    fixture.detectChanges();
+    expect(el.querySelectorAll('li.event')).toHaveLength(3);
+    expect(el.querySelector('[role=alert]')).toBeNull();
+    fixture.destroy();
+  });
+
+  it('keeps a device from the URL visible when the device list is unavailable', async () => {
+    setup();
+    const fixture = TestBed.createComponent(EventTimeline);
+    fixture.componentRef.setInput('device', '42');
+    fixture.detectChanges();
+    await settle();
+    unavailable(http.expectOne('/api/devices'));
+    http.expectOne('/api/events/types').flush([]);
+    listRequest((p) => p.get('device') === '42').flush(page([]));
+    fixture.detectChanges();
+    const select = (fixture.nativeElement as HTMLElement).querySelector<HTMLSelectElement>(
+      '#ev-device',
+    )!;
+    expect(select.value).toBe('42');
+    expect(select.selectedOptions[0].textContent).toContain('42');
+  });
+
+  it('lets a slow poll finish and releases a stalled request for recovery', async () => {
+    vi.useFakeTimers();
+    setup(1000);
+    const { fixture, el } = await render(page([event({ id: 9 })]));
+    await vi.advanceTimersByTimeAsync(1000);
+    const slow = listRequest((p) => p.get('after') === 'c9');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(slow.cancelled).toBe(false);
+    slow.flush(page([event({ id: 10 })]));
+    await vi.advanceTimersByTimeAsync(1000);
+    const stalled = listRequest((p) => p.get('after') === 'c10');
+    await vi.advanceTimersByTimeAsync(15_000);
+    fixture.detectChanges();
+    expect(stalled.cancelled).toBe(true);
+    expect(el.querySelector('[role=alert]')?.textContent).toContain('timed out');
+    expect(el.querySelectorAll('li.event')).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    listRequest((p) => p.get('after') === 'c10').flush(page([]));
+    fixture.detectChanges();
+    expect(el.querySelector('[role=alert]')).toBeNull();
+    fixture.destroy();
   });
 
   it('turns local datetime filters into UTC timestamps', async () => {
@@ -157,6 +268,19 @@ describe('EventTimeline', () => {
     fixture.detectChanges();
     expect(el.querySelector('.banner.info')?.textContent).toContain('More new events arrived');
     expect(el.querySelectorAll('li.event').length).toBe(3);
+
+    el.querySelector<HTMLButtonElement>('.banner.info button')!.click();
+    unavailable(listRequest((p) => !p.has('after')));
+    fixture.detectChanges();
+    expect(el.querySelectorAll('li.event')).toHaveLength(3);
+    expect(el.querySelector('.banner.info')).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    http.expectNone((r) => r.url === '/api/events');
+    el.querySelector<HTMLButtonElement>('.banner.info button')!.click();
+    listRequest((p) => !p.has('after')).flush(page([event({ id: 20 })]));
+    fixture.detectChanges();
+    expect(el.querySelector('.banner.info')).toBeNull();
+    expect(el.querySelectorAll('li.event')).toHaveLength(1);
     fixture.destroy();
   });
 
