@@ -24,6 +24,11 @@ const EXPIRED = 'Port evidence has expired. Refresh to check the latest assessme
 @Component({
   selector: 'app-device-risk-panel',
   imports: [DatePipe],
+  host: {
+    '(window:pageshow)': 'checkExpiry()',
+    '(window:focus)': 'checkExpiry()',
+    '(document:visibilitychange)': 'checkExpiry()',
+  },
   template: `
     <div class="toolbar">
       <h2>Risk assessment</h2>
@@ -236,6 +241,7 @@ const EXPIRED = 'Port evidence has expired. Refresh to check the latest assessme
 export class DeviceRiskPanel {
   private readonly api = inject(DevicesService);
   private readonly revision = signal(0);
+  private expiresAt: number | null = null;
   readonly deviceId = input.required<number>();
   protected readonly review = signal<DeviceRisk | null>(null);
   protected readonly notice = signal('');
@@ -262,14 +268,13 @@ export class DeviceRiskPanel {
           if (risk.ports_expire_at) {
             // Use the server's clock for the interval. Count the entire
             // request against it so a slow response cannot extend the window.
-            const remaining =
-              Date.parse(risk.ports_expire_at) -
-              Date.parse(risk.evaluated_at) -
-              Math.max(0, Date.now() - requested);
+            const interval = Date.parse(risk.ports_expire_at) - Date.parse(risk.evaluated_at);
+            const remaining = interval - Math.max(0, Date.now() - requested);
             if (!(remaining > 0)) {
               this.clear(EXPIRED);
               return;
             }
+            this.expiresAt = requested + interval;
             expiry = setTimeout(() => this.clear(EXPIRED), remaining);
           }
           this.review.set(risk);
@@ -290,7 +295,13 @@ export class DeviceRiskPanel {
     if (!this.loading()) this.revision.update((value) => value + 1);
   }
 
+  // A suspended tab can resume before its timer gets a chance to fire.
+  protected checkExpiry(): void {
+    if (this.expiresAt !== null && Date.now() >= this.expiresAt) this.clear(EXPIRED);
+  }
+
   private clear(message: string): void {
+    this.expiresAt = null;
     this.review.set(null);
     this.notice.set(message);
   }

@@ -74,6 +74,24 @@ describe('DeviceRiskPanel', () => {
     expect(el.textContent).toContain('evidence has expired');
   });
 
+  it.each(['pageshow', 'focus', 'visibilitychange'])(
+    'checks elapsed wall time on %s even if the expiry timer was suspended',
+    (event) => {
+      vi.useFakeTimers();
+      const { fixture, el, load } = render();
+      vi.advanceTimersByTime(2000);
+      load().flush(snapshot);
+      fixture.detectChanges();
+      expect(el.querySelector('.score')).not.toBeNull();
+      vi.setSystemTime(Date.now() + 3001);
+      const target = event === 'visibilitychange' ? document : window;
+      target.dispatchEvent(new Event(event));
+      fixture.detectChanges();
+      expect(el.querySelector('.score')).toBeNull();
+      expect(el.textContent).toContain('evidence has expired');
+    },
+  );
+
   it('keeps focus on refresh, clears a failed read and shows why a comparison is missing', () => {
     vi.useFakeTimers();
     const { fixture, el, load, button } = render();
