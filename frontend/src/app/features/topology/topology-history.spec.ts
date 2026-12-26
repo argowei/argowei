@@ -111,14 +111,18 @@ describe('Topology history', () => {
     await vi.waitFor(() => expect(link()).toBe('/devices/2'));
     const live = feed.value;
     feed.next({ ...live, notice: 'IPv6 default routes unavailable' });
-    expect(find('#live-status').textContent).toBe('Partial');
+    const status = find('#live-status[role="status"]');
+    expect(status.textContent).toBe('Partial');
     expect(find('#observation-notice').textContent).toBe('IPv6 default routes unavailable');
     expect(find('#device-live').hidden).toBe(false);
     expect(find('#device-live').textContent).toContain('STALE');
     expect(link()).toBe('/devices/2');
     feed.next(live);
-    expect(find('#live-status').textContent).toBe('Live');
+    expect(status.textContent).toBe('Live');
     expect(find('#observation-notice').textContent).toBe('');
+    const announcement = status.firstChild;
+    feed.next(live);
+    expect(status.firstChild).toBe(announcement);
     expect(link()).toBe('/devices/2');
   });
 

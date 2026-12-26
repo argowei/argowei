@@ -511,8 +511,13 @@ export function mount(root, signal, evidenceLabel, subscribe, selectDevice, visi
     const labels = {
       live: "Live", offline: "Live unavailable", unconfigured: "Setup required", paused: "Paused", loading: "Connecting",
     };
-    byId("live-status").textContent = update.notice ? "Partial" : labels[state];
-    byId("live-status").dataset.state = update.notice ? "partial" : state;
+    // Keep the live regions quiet when only the observation time changes.
+    const status = byId("live-status");
+    const nextState = update.notice ? "partial" : state;
+    if (status.dataset.state !== nextState) {
+      status.dataset.state = nextState;
+      status.textContent = update.notice ? "Partial" : labels[state];
+    }
     const notice = byId("observation-notice");
     if (notice && notice.textContent !== (update.notice ?? "")) notice.textContent = update.notice ?? "";
     const at = state === "live" ? snapshot?.checkedAt : null;
