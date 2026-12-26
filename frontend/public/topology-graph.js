@@ -327,7 +327,7 @@ function createGraph(nodes, byId, signal) {
   };
 }
 
-export function mount(root, signal, evidenceLabel, subscribe, selectDevice) {
+export function mount(root, signal, evidenceLabel, subscribe, selectDevice, visit = {}) {
   const byId = id => root.querySelector("#" + id);
   const scope = byId("scope");
   const search = byId("find-device");
@@ -338,7 +338,7 @@ export function mount(root, signal, evidenceLabel, subscribe, selectDevice) {
   let page = 0;
   let catalog = [];
   let snapshot = null;
-  let selected = null;
+  search.value = visit.search ?? "";
   let state = "loading";
   let membership = "";
   let inventoryReady = false;
@@ -356,7 +356,7 @@ export function mount(root, signal, evidenceLabel, subscribe, selectDevice) {
   }
 
   function select(node) {
-    selected = node;
+    visit.deviceId = node.id;
     for (const entry of nodes) entry.element.setAttribute("aria-pressed", String(entry === node));
     const {peer: device, evidence} = node;
     const [icon, description] = category(device);
@@ -407,10 +407,11 @@ export function mount(root, signal, evidenceLabel, subscribe, selectDevice) {
     return node;
   }
 
-  function render() {
+  function render(followSelection = true) {
     const pageSize = narrow.matches ? 3 : 4;
     const interfaces = snapshot?.interfaces ?? [];
-    const selectedInterface = interfaces.find(item => item.name === scope.value) ?? interfaces[0];
+    const requested = scope.value || visit.interfaceName;
+    const selectedInterface = interfaces.find(item => item.name === requested) ?? interfaces[0];
     byId("topology-filters").hidden = !selectedInterface;
     if (!selectedInterface) {
       selectDevice(null);
@@ -425,6 +426,8 @@ export function mount(root, signal, evidenceLabel, subscribe, selectDevice) {
       scope.replaceChildren(...names.map(name => new Option(name, name)));
       scope.value = selectedInterface.name;
     }
+    visit.interfaceName = selectedInterface.name;
+    visit.search = search.value;
     const query = search.value.trim().toLocaleLowerCase();
     const matching = catalog.filter(device => {
       if (!selectedInterface.devices[device.id]) return false;
@@ -432,6 +435,12 @@ export function mount(root, signal, evidenceLabel, subscribe, selectDevice) {
       return terms.some(term => term?.toLocaleLowerCase().includes(query));
     }).sort((a, b) => nameOf(a).localeCompare(nameOf(b)) || a.id - b.id);
 
+    // A device can change pages as labels, inventory or viewport width change.
+    const oldSelection = visit.deviceId;
+    if (followSelection && oldSelection != null) {
+      const index = matching.findIndex(device => device.id === oldSelection);
+      if (index >= 0) page = Math.floor(index / pageSize);
+    }
     page = Math.min(page, Math.max(0, Math.ceil(matching.length / pageSize) - 1));
     const visible = matching.slice(page * pageSize, (page + 1) * pageSize);
     byId("topology-pages").hidden = matching.length <= pageSize;
@@ -439,6 +448,7 @@ export function mount(root, signal, evidenceLabel, subscribe, selectDevice) {
     byId("next-page").disabled = (page + 1) * pageSize >= matching.length;
     byId("layout").hidden = !visible.length;
     if (!visible.length) {
+      if (inventoryReady) visit.deviceId = null;
       selectDevice(null);
       report(!inventoryReady ? "Waiting for the inventory…"
         : query ? "No devices match this search."
@@ -453,7 +463,6 @@ export function mount(root, signal, evidenceLabel, subscribe, selectDevice) {
 
     graph ??= createGraph(nodes, byId, signal);
     const key = JSON.stringify([scope.value, ...visible.map(device => device.id)]);
-    const oldSelection = selected?.id;
     const changed = membership !== key;
     if (changed) {
       peers.replaceChildren();
@@ -481,11 +490,11 @@ export function mount(root, signal, evidenceLabel, subscribe, selectDevice) {
     select(nodes.find(node => node.id === oldSelection) ?? nodes.find(node => node.peer.gateway) ?? nodes[0]);
   }
 
-  narrow.addEventListener("change", () => { page = 0; render(); }, {signal});
-  scope.addEventListener("change", () => { page = 0; render(); });
-  search.addEventListener("input", () => { page = 0; render(); });
-  byId("previous-page").addEventListener("click", () => { page--; render(); });
-  byId("next-page").addEventListener("click", () => { page++; render(); });
+  narrow.addEventListener("change", () => render(), {signal});
+  scope.addEventListener("change", () => { page = 0; render(false); });
+  search.addEventListener("input", () => { page = 0; render(false); });
+  byId("previous-page").addEventListener("click", () => { page--; render(false); });
+  byId("next-page").addEventListener("click", () => { page++; render(false); });
   byId("detail-shortcut").addEventListener("click", event => {
     event.preventDefault();
     byId("detail-title").focus();
