@@ -29,6 +29,12 @@ filter changes preserve focus. Back and Forward use the previous scroll offset
 once the view loads. Changing data or viewport size can shift items at that offset.
 Tab titles identify the view without including device names or search terms.
 
+When a refresh reorders the inventory, keyboard focus follows the device
+link. If that device leaves the results, focus moves to the next surviving
+link in the previous order, then falls back to a preceding link. If no
+previous link remains, focus returns to **Search** or the mobile **Filters**
+button. A refresh leaves a newly focused control alone.
+
 The dashboard lists devices at `/devices` (search, filter by status, trust and
 group, sortable columns, refreshed every 10 seconds) and shows a device's
 profile at `/devices/<id>`. The editor tracks changes to the label, notes, group,
