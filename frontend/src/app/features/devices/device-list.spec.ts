@@ -253,7 +253,8 @@ describe('DeviceList', () => {
     const r = await render();
     choose(r, '#trust', 'review');
     const control = r.el.querySelector<HTMLButtonElement>('.filter-chip')!;
-    expect(control.getAttribute('aria-label')).toContain('Needs review');
+    expect(control.textContent).toContain('Needs review');
+    expect(control.querySelector('.visually-hidden')?.textContent).toBe('Remove filter');
     control.click();
     r.fixture.detectChanges();
     expect(document.activeElement).toBe(r.el.querySelector('#search'));

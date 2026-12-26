@@ -131,9 +131,7 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
             <label for="trust">Trust</label>
             <select id="trust" (change)="setTrust($event)">
               <option value="all" [selected]="filter().trust === 'all'">All</option>
-              <option value="review" [selected]="filter().trust === 'review'">
-                Unknown or suspicious
-              </option>
+              <option value="review" [selected]="filter().trust === 'review'">Needs review</option>
               @for (level of trustLevels; track level) {
                 <option [value]="level" [selected]="filter().trust === level">{{ level }}</option>
               }
@@ -171,9 +169,9 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' });
               #chip
               type="button"
               class="filter-chip"
-              [attr.aria-label]="item.label + ' ' + item.value + ', remove filter'"
               (click)="removeFilter(item.key, $index)"
             >
+              <span class="visually-hidden">Remove filter</span>
               <span class="filter-label">{{ item.label }}</span>
               <span class="filter-value">{{ item.value }}</span>
               <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
