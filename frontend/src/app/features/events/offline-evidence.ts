@@ -53,8 +53,8 @@ function timestamp(value: unknown): string | null {
               <tbody>
                 <tr>
                   <th scope="row">Missed scans</th>
-                  <td>{{ data.missed ?? 'Unavailable' }}</td>
-                  <td>{{ data.minimumScans ?? 'Unavailable' }}</td>
+                  <td>{{ data.missed ?? 'No data' }}</td>
+                  <td>{{ data.minimumScans ?? 'No data' }}</td>
                 </tr>
                 <tr>
                   <th scope="row">Silence</th>
@@ -142,6 +142,10 @@ function timestamp(value: unknown): string | null {
       text-align: left;
       border-bottom: 1px solid var(--border);
     }
+    th:not(:last-child),
+    td:not(:last-child) {
+      padding-inline-end: 0.4rem;
+    }
     th {
       font-weight: 500;
     }
@@ -183,6 +187,6 @@ export class OfflineEvidence {
   ]);
 
   protected elapsed(seconds: number | null): string {
-    return seconds === null ? 'Unavailable' : duration(seconds);
+    return seconds === null ? 'No data' : duration(seconds);
   }
 }

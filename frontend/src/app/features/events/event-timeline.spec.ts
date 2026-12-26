@@ -148,18 +148,21 @@ describe('EventTimeline', () => {
         offline({ policy: { offline_after_missed_scans: 1, offline_after_secs: 0 } }),
         offline({ silent_for_secs: 89 }),
         offline({ missed_scans: 3 }),
+        offline({ missed_scans: 3, silent_for_secs: null }),
+        offline({ missed_scans: null, silent_for_secs: 89 }),
         { ...offline(), schema_version: 2 },
         event(),
       ]),
     );
     const panels = [...el.querySelectorAll('details')];
-    expect(panels).toHaveLength(4);
+    expect(panels).toHaveLength(6);
     for (const panel of panels) {
       panel.open = true;
       panel.dispatchEvent(new Event('toggle'));
     }
     fixture.detectChanges();
     expect(panels[0].textContent).toContain('Unavailable');
+    expect(panels[0].querySelector('td:last-child')?.textContent.trim()).toBe('No data');
     expect(panels[0].textContent).not.toContain('not a timestamp');
     expect(panels[0].textContent).not.toContain('Both minimums were met');
     expect(panels[1].querySelector('tr:last-child td:last-child')?.textContent.trim()).toBe('0 s');

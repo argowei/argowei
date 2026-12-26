@@ -136,6 +136,20 @@ describe('duration', () => {
 });
 
 describe('offlineEvidence', () => {
+  it('uses the v1 unsigned 32-bit scan minimum even for historical settings', () => {
+    const saved = (scans: number) =>
+      offlineEvidence(
+        event('device.offline', {
+          missed_scans: 4_294_967_296,
+          silent_for_secs: 90,
+          policy: { offline_after_missed_scans: scans, offline_after_secs: 90 },
+        }),
+      );
+    expect(saved(4_294_967_295)?.met).toBe(true);
+    expect(saved(4_294_967_296)?.minimumScans).toBeNull();
+    expect(saved(4_294_967_296)?.met).toBeNull();
+  });
+
   it('does not coerce damaged thresholds or substitute current defaults', () => {
     const policy = { offline_after_missed_scans: 2, offline_after_secs: 90 };
     const payload = { missed_scans: 2, silent_for_secs: 90, policy };

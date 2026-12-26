@@ -94,27 +94,36 @@ function profileName(profile: string | null): string {
   return profile ? profile.charAt(0).toUpperCase() + profile.slice(1) : 'Port';
 }
 
+function count(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max
+    ? value
+    : null;
+}
+
+function reaches(value: number | null, minimum: number | null): boolean | null {
+  return value === null || minimum === null ? null : value >= minimum;
+}
+
 /** Interpret only the figures saved in a known event. Missing values stay missing. */
 export function offlineEvidence(event: TimelineEvent) {
   if (event.type !== 'device.offline' || event.schema_version !== 1) return null;
   const p = event.payload ?? {};
   const policy = p['policy'];
-  const count = (value: unknown, min = 0) =>
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= min ? value : null;
   const missed = count(p['missed_scans']);
   const silent = count(p['silent_for_secs']);
+  // The v1 policy stores a u32. Current configuration limits can change.
   const minimumScans =
     policy && typeof policy === 'object' && 'offline_after_missed_scans' in policy
-      ? count(policy.offline_after_missed_scans, 1)
+      ? count(policy.offline_after_missed_scans, 1, 0xffff_ffff)
       : null;
   const minimumSeconds =
     policy && typeof policy === 'object' && 'offline_after_secs' in policy
       ? count(policy.offline_after_secs)
       : null;
-  const met =
-    missed === null || silent === null || minimumScans === null || minimumSeconds === null
-      ? null
-      : missed >= minimumScans && silent >= minimumSeconds;
+  // A known shortfall rules out the conjunction even when the other pair is missing.
+  const scansMet = reaches(missed, minimumScans);
+  const timeMet = reaches(silent, minimumSeconds);
+  const met = scansMet === false || timeMet === false ? false : scansMet && timeMet;
   return { missed, silent, minimumScans, minimumSeconds, met };
 }
 
