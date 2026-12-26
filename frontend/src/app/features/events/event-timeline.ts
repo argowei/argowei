@@ -26,6 +26,7 @@ import {
 import { EVENT_POLL_MS, EventsService } from '../../core/events.service';
 import { poll } from '../../core/poll';
 import { TimeAgoPipe } from '../../shared/time-ago.pipe';
+import { OfflineEvidence } from './offline-evidence';
 
 type TimelineRead = 'load' | 'older' | 'poll';
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -36,7 +37,7 @@ const REQUEST_TIMEOUT_MS = 15_000;
  */
 @Component({
   selector: 'app-event-timeline',
-  imports: [RouterLink, TimeAgoPipe],
+  imports: [RouterLink, TimeAgoPipe, OfflineEvidence],
   template: `
     <section class="page">
       <header class="page-head">
@@ -139,12 +140,15 @@ const REQUEST_TIMEOUT_MS = 15_000;
               <span class="pill" [class]="'sev-' + event.severity">{{
                 typeLabel(event.type)
               }}</span>
-              <span class="what">
+              <div class="what">
                 @if (event.device; as device) {
                   <a [routerLink]="['/devices', device.id]">{{ device.display_name }}</a>:
                 }
                 {{ describe(event) }}
-              </span>
+                @if (event.type === 'device.offline' && event.schema_version === 1) {
+                  <app-offline-evidence [event]="event" />
+                }
+              </div>
             </li>
           }
         </ol>

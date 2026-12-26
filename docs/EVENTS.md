@@ -55,10 +55,21 @@ shape. Check `(type, schema_version)` before interpreting a payload.
 |---|---|---|
 | `interface` | string | Interface the device was last seen on. |
 | `last_seen` | RFC 3339 timestamp | Its last sighting. |
-| `missed_scans` | integer | Scans of that interface that ran since `last_seen`. |
+| `missed_scans` | integer | Completed scans on that interface after `last_seen` through the deciding scan. |
 | `silent_for_secs` | integer | Seconds between `last_seen` and the decision. |
 | `policy.offline_after_missed_scans` | integer | Policy in force: scans to miss. |
 | `policy.offline_after_secs` | integer | Policy in force: minimum silence in seconds. |
+
+In **Timeline**, expand **Offline evidence** to compare the recorded count and
+silence with the two minimums saved on that event. Both must be met. A zero
+time minimum leaves only the scan count as a constraint. For example, 89
+seconds falls short of a 90-second minimum even if enough scans were missed.
+The view reports missing figures and flags values below the recorded minimums.
+It never fills gaps with today's settings.
+
+This comparison uses the event payload. It cannot verify the underlying
+observations or establish that a device physically left the network. For
+independently labelled traces, see [Presence replay](PRESENCE-REPLAY.md).
 
 ### `device.named` (v1)
 
