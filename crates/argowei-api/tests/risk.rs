@@ -55,7 +55,7 @@ async fn completed(h: &Harness, device: i32, ago: i64, target: &str, ports: &[(i
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn discovery_history_is_opt_in_and_keeps_the_first_evidence_across_edits(pool: PgPool) {
+async fn history_includes_first_discovery_and_keeps_the_evidence_across_edits(pool: PgPool) {
     let (h, cookie) = admin(pool).await;
     let existing = insert_device(&h.pool, "02:00:00:00:00:02").await;
     let hosts = [
@@ -67,15 +67,14 @@ async fn discovery_history_is_opt_in_and_keeps_the_first_evidence_across_edits(p
     let id = device_json(&h, &cookie, LOCAL).await["id"]
         .as_i64()
         .unwrap() as i32;
-    let path = format!("/api/devices/{id}/risk/history?include_discovery=true");
+    let path = format!("/api/devices/{id}/risk/history");
     assert_eq!(
         send(&h.app, Method::GET, &path, None, None).await.status,
         StatusCode::UNAUTHORIZED
     );
-    assert_eq!(history(&h, &cookie, id).await["items"], json!([]));
-    let first = send(&h.app, Method::GET, &path, Some(&cookie), None).await;
-    assert_eq!(first.status, StatusCode::OK);
-    let event = &first.body["items"][0];
+    let first = history(&h, &cookie, id).await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    let event = &first["items"][0];
     assert_eq!(event["reason"], "device_discovered");
     let source: i64 = sqlx::query_scalar("SELECT id FROM discovery_scans")
         .fetch_one(&h.pool)
@@ -108,16 +107,12 @@ async fn discovery_history_is_opt_in_and_keeps_the_first_evidence_across_edits(p
 
     scan(&h, &[host(14, LOCAL)], t0() + minutes(2)).await;
     patch_device(&h, &cookie, id, json!({"trust_level":"trusted"})).await;
-    let recent = send(&h.app, Method::GET, &path, Some(&cookie), None).await;
-    assert_eq!(recent.body["items"].as_array().unwrap().len(), 2);
-    assert_eq!(recent.body["items"][1], *event);
-    let legacy = history(&h, &cookie, id).await;
-    assert_eq!(legacy["items"], json!([recent.body["items"][0]]));
-    assert_eq!(legacy["items"][0]["reason"], "trust_changed");
-    let old = format!("/api/devices/{existing}/risk/history?include_discovery=true");
-    let response = send(&h.app, Method::GET, &old, Some(&cookie), None).await;
+    let recent = history(&h, &cookie, id).await;
+    assert_eq!(recent["items"].as_array().unwrap().len(), 2);
+    assert_eq!(recent["items"][0]["reason"], "trust_changed");
+    assert_eq!(recent["items"][1], *event);
     assert_eq!(
-        response.body["items"],
+        history(&h, &cookie, existing).await["items"],
         json!([]),
         "no backfill on rediscovery"
     );

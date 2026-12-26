@@ -1,11 +1,10 @@
 //! Bounded, per-device snapshots of the review made at each supported event.
 
 use argowei_core::risk::Weights;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::header::CACHE_CONTROL;
 use axum::response::IntoResponse;
 use axum::Json;
-use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Acquire, PgPool, PgTransaction};
 
@@ -143,29 +142,20 @@ async fn append(
     Ok(())
 }
 
-#[derive(Deserialize)]
-pub(crate) struct HistoryQuery {
-    // Older dashboards reject the entire list on an unfamiliar reason.
-    #[serde(default)]
-    include_discovery: bool,
-}
-
 pub(crate) async fn list(
     State(state): State<AppState>,
     Path(id): Path<i32>,
-    Query(query): Query<HistoryQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     // Distinguish an unknown device from an empty history in one read.
     let items = sqlx::query_scalar::<_, Value>(
         "SELECT (SELECT coalesce(jsonb_agg(r ORDER BY r.id DESC), '[]'::jsonb) FROM (\
              SELECT id, reason, schema_version, review FROM device_risk_history \
-             WHERE device_id = d.id AND ($3 OR reason IN ('trust_changed', 'scan_completed')) \
+             WHERE device_id = d.id \
              ORDER BY id DESC LIMIT $2\
          ) r) FROM devices d WHERE d.id = $1",
     )
     .bind(id)
     .bind(LIMIT)
-    .bind(query.include_discovery)
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound("no such device"))?;

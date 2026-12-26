@@ -42,7 +42,8 @@ export interface DeviceRisk {
 /** An event-time assessment retains the rule weights that produced it. */
 export interface SavedAssessment {
   id: number;
-  reason: 'trust_changed' | 'scan_completed' | 'device_discovered';
+  /** New triggers can use the same assessment schema. */
+  reason: string;
   schema_version: number;
   review: DeviceRisk & { weights: RiskWeights };
 }

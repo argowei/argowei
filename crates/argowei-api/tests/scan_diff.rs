@@ -187,7 +187,8 @@ async fn completed_scans_capture_the_active_policy_and_retire_old_port_evidence(
     let reply = send(&h.app, Method::GET, &path, Some(&cookie), None).await;
     assert_eq!(reply.status, StatusCode::OK);
     let items = reply.body["items"].as_array().unwrap();
-    assert_eq!(items.len(), 3);
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[3]["reason"], "device_discovered");
     for (item, (id, score)) in items.iter().zip([(third, 20), (second, 51), (first, 20)]) {
         assert_eq!(item["reason"], "scan_completed");
         let review = &item["review"];

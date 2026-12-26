@@ -4,7 +4,7 @@ import { Component, computed, effect, inject, input, signal } from '@angular/cor
 
 import { describeApiError } from '../../core/api-error';
 import { DevicesService } from '../../core/devices.service';
-import { AssessmentHistory, SavedAssessment } from '../../core/risk.models';
+import { AssessmentHistory } from '../../core/risk.models';
 import { RiskAssessment } from './risk-assessment';
 
 const PAGE_SIZE = 5;
@@ -65,7 +65,7 @@ const PAGE_SIZE = 5;
               [attr.aria-controls]="selected() === entry.id ? 'saved-assessment' : null"
               (click)="selected.set(selected() === entry.id ? null : entry.id)"
             >
-              <span class="reason">{{ reasons[entry.reason] }}</span>
+              <span class="reason">{{ reasons.get(entry.reason) ?? 'Other event' }}</span>
               <time [attr.datetime]="risk.evaluated_at"
                 >{{ risk.evaluated_at | date: 'd MMM y, HH:mm:ss' : 'UTC' }} UTC</time
               >
@@ -232,11 +232,11 @@ export class RiskHistory {
   protected readonly page = computed(
     () => this.history()?.items.slice(this.offset(), this.offset() + PAGE_SIZE) ?? [],
   );
-  protected readonly reasons: Record<SavedAssessment['reason'], string> = {
-    device_discovered: 'First discovery',
-    trust_changed: 'Trust changed',
-    scan_completed: 'Scan completed',
-  };
+  protected readonly reasons = new Map([
+    ['device_discovered', 'First discovery'],
+    ['trust_changed', 'Trust changed'],
+    ['scan_completed', 'Scan completed'],
+  ]);
 
   constructor() {
     effect((onCleanup) => {
@@ -256,7 +256,8 @@ export class RiskHistory {
               (item) =>
                 item?.schema_version !== 1 ||
                 !item.review?.weights ||
-                !Object.hasOwn(this.reasons, item.reason),
+                typeof item.reason !== 'string' ||
+                !item.reason.trim(),
             )
           ) {
             this.error.set('This dashboard cannot display the saved assessment format.');
