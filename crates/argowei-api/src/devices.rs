@@ -3,6 +3,8 @@
 //! trust level, type override). Every edit is audited with the old and new
 //! values.
 
+use std::collections::HashMap;
+
 use argowei_core::device::{
     AddressSource, Device, DeviceAddress, IpProtocol, TrustLevel, TypeSource,
 };
@@ -218,15 +220,15 @@ async fn get_device(
         .ok_or(ApiError::NotFound("no such device"))
 }
 
-/// Returns known devices (all, or just `only`) with their addresses, most
-/// recently seen first.
-/// Two queries (devices, then addresses filtered to those device ids) rather
-/// than a join: with the DEVICE:ADDRESS 1:N relationship, a join would repeat
-/// every device column per address row for no benefit here.
+/// Read devices, addresses and names from one snapshot. Separate queries
+/// avoid multiplying the address and name rows for each device.
 async fn list_with_addresses(
     db: &PgPool,
     only: Option<i32>,
 ) -> Result<Vec<DeviceWithAddresses>, sqlx::Error> {
+    let mut tx = db
+        .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .await?;
     let devices = sqlx::query_as::<_, DeviceRow>(
         "SELECT d.id, d.name, d.name_source, d.label, d.notes, d.group_id, g.name AS group_name, \
                 d.trust_level, d.type_override, d.inferred_type, d.inferred_confidence, \
@@ -235,8 +237,13 @@ async fn list_with_addresses(
          WHERE ($1::int IS NULL OR d.id = $1) ORDER BY d.last_seen DESC",
     )
     .bind(only)
-    .fetch_all(db)
+    .fetch_all(&mut *tx)
     .await?;
+
+    if devices.is_empty() {
+        tx.commit().await?;
+        return Ok(Vec::new());
+    }
 
     let device_ids: Vec<i32> = devices.iter().map(|row| row.0.id).collect();
 
@@ -245,42 +252,49 @@ async fn list_with_addresses(
          FROM device_addresses WHERE device_id = ANY($1)",
     )
     .bind(&device_ids)
-    .fetch_all(db)
+    .fetch_all(&mut *tx)
     .await?;
 
-    let names: Vec<(i32, NameSource, String, DateTime<Utc>)> = {
-        let rows: Vec<(i32, String, String, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT device_id, source, name, last_seen FROM device_names \
-             WHERE device_id = ANY($1)",
-        )
-        .bind(&device_ids)
-        .fetch_all(db)
-        .await?;
-        rows.into_iter()
-            .filter_map(|(id, source, name, seen)| {
-                NameSource::parse(&source).map(|source| (id, source, name, seen))
-            })
-            .collect()
-    };
+    let names: Vec<(i32, String, String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT device_id, source, name, last_seen FROM device_names \
+         WHERE device_id = ANY($1)",
+    )
+    .bind(&device_ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    #[derive(Default)]
+    struct Details {
+        addresses: Vec<DeviceAddress>,
+        names: Vec<DeviceName>,
+    }
+
+    let mut details = HashMap::<i32, Details>::with_capacity(devices.len());
+    for DeviceAddressRow(address) in addresses {
+        details
+            .entry(address.device_id)
+            .or_default()
+            .addresses
+            .push(address);
+    }
+    for (id, source, name, last_seen) in names {
+        if let Some(source) = NameSource::parse(&source) {
+            details.entry(id).or_default().names.push(DeviceName {
+                source,
+                name,
+                last_seen,
+            });
+        }
+    }
 
     Ok(devices
         .into_iter()
         .map(|DeviceRow(device, group_name)| {
-            let addresses = addresses
-                .iter()
-                .filter(|DeviceAddressRow(addr)| addr.device_id == device.id)
-                .map(|DeviceAddressRow(addr)| addr.clone())
-                .collect();
-
-            let mut names: Vec<DeviceName> = names
-                .iter()
-                .filter(|(id, ..)| *id == device.id)
-                .map(|(_, source, name, last_seen)| DeviceName {
-                    source: *source,
-                    name: name.clone(),
-                    last_seen: *last_seen,
-                })
-                .collect();
+            let Details {
+                addresses,
+                mut names,
+            } = details.remove(&device.id).unwrap_or_default();
             names.sort_by_key(|n| n.source.priority());
 
             DeviceWithAddresses::new(device, group_name, addresses, names)
