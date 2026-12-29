@@ -8,14 +8,13 @@ your LAN: ARP scans would find nothing. Pick the setup that fits your use.
 |---|---|
 | Development and experiments | Postgres in Docker, API and CLI via `cargo run` ([1](#1-development)) |
 | Always-on at home | `argowei-api` as a systemd service ([2](#2-systemd-service-recommended-for-always-on)) |
-| Docker for everything | Compose with host networking ([3](#3-docker-compose-host-network)) |
+| Docker for everything | [Linux Compose quickstart](#first-run-with-docker-compose) |
 
 For experiments, run Argowei on a Raspberry Pi or a VM with a bridged network
-interface rather than on your main machine. Gateway/enforcement features
-(v0.9) should be tried in dry-run mode or inside a VM first.
+interface.
 
-> The API listens on `0.0.0.0:8000` by default. All routes except health,
-> login and first-run setup require authentication. These defaults are for a
+> The API listens on `0.0.0.0:8000` by default. Inventory, discovery and
+> configuration routes require authentication. These defaults are for a
 > trusted lab network, not an internet-facing deployment. Restrict ports
 > 8000 and 4200 with a host firewall; use a TLS reverse proxy before entering
 > credentials across an untrusted network. See the [threat model](THREAT-MODEL.md).
@@ -126,15 +125,43 @@ summaries are waiting. A receiver must understand the generic JSON format.
 
 The Compose workflow builds and smoke-tests the API and dashboard on native
 Linux amd64 and arm64 runners. It checks the built image architecture, startup
-with PostgreSQL, and frontend routing through the API proxy.
+with PostgreSQL, and first-admin setup and sign-in through the frontend proxy.
 
-Set a unique PostgreSQL password in `.env` before a persistent deployment.
-Use a published release or build from a source checkout.
+### First run with Docker Compose
 
-### Deploy published images
+Use Docker with the Compose plugin on Linux. From the repository root, copy
+`.env.example` to `.env` if you do not already have one. Use a unique
+`POSTGRES_PASSWORD` for a new deployment and leave `ARGOWEI_DISCOVERY_INTERFACES`
+empty for the first start.
 
-Check out the source for the desired [release](https://github.com/argowei/argowei/releases)
-and set `ARGOWEI_IMAGE_TAG` in `.env` to that release's exact tag, including
+```bash
+test -f .env || cp .env.example .env
+```
+
+After saving `.env`, build and start the services. Run the health check once
+startup finishes. It should report `"database":"ok"`.
+
+```bash
+docker compose up -d --build
+curl -fsS --retry 10 --retry-connrefused --retry-max-time 30 http://localhost:4200/api/health
+```
+
+1. Run `docker compose logs backend` and copy the value after `first-run setup token:`.
+2. Open <http://localhost:4200/setup> on the host. Enter the token, choose a
+   username and password, and select **Create admin**. A password requires at
+   least 12 characters. The dashboard signs you in after setup.
+3. To enable discovery, use `ip -br -4 addr show up` to identify a LAN interface
+   on the Linux host. Set `ARGOWEI_DISCOVERY_INTERFACES` in `.env` to that
+   interface and run `docker compose up -d` to apply the change.
+4. Open **Discovery** and check for a completed scan on that interface. A
+   completed scan can report zero sightings. View observed devices in **Devices**.
+
+To stop the stack and keep its database volume, run `docker compose down`.
+
+### Deploy from a release
+
+After a [release](https://github.com/argowei/argowei/releases) is published,
+check out its source and set `ARGOWEI_IMAGE_TAG` in `.env` to its exact tag, including
 the leading `v`. The release override selects the matching GHCR images and
 removes their build definitions. It uses the same database, network settings
 and volumes as the source build.
@@ -163,7 +190,7 @@ and publishes release notes after both images are built and attested.
 Run the same workflow manually for a build-only verification.
 The first publication may require setting package visibility in GHCR.
 
-### Build from source
+### Image maintenance
 
 The API and dashboard Dockerfiles pin their base images by multi-platform
 index digest. To refresh a base, inspect the tag with
@@ -173,12 +200,7 @@ CI workflow builds and smoke-tests both architectures. Debian packages installed
 by the API build still resolve against the configured Debian package repository
 at build time.
 
-For a local, disposable lab setup:
-
-```bash
-cp .env.example .env
-docker compose up --build
-```
+### Compose networking and permissions
 
 Compose passes the `ARGOWEI_*` discovery and hostname settings from `.env` to
 the backend. Set `ARGOWEI_DISCOVERY_INTERFACES` to an interface visible on the
@@ -192,7 +214,6 @@ the browser's `Host` header for the API's Origin check. The Compose frontend
 has no source bind mount and does not run the Angular development server.
 Keep `ARGOWEI_BIND_ADDRESS` reachable from the Compose bridge network; binding
 the API to `127.0.0.1` prevents the frontend container from proxying to it.
-Verify an actual scan on your chosen interface before relying on the inventory.
 If you use a DHCP lease file, mount it read-only in the backend and set
 `ARGOWEI_DHCP_LEASES_FILE` to its **container** path.
 
@@ -203,9 +224,6 @@ runs with all capabilities dropped except `NET_RAW`. Consequences:
 - It reaches Postgres through its loopback-published port.
 - `network_mode: host` works on Linux only (not Docker Desktop on macOS/Windows).
 - `db` publishes to `127.0.0.1` only.
-
-Add `NET_ADMIN` to the backend's `cap_add` only when you enable firewall
-enforcement.
 
 ## 4. Database backup and recovery
 

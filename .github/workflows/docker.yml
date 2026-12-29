@@ -24,6 +24,9 @@ jobs:
     name: Compose smoke test (${{ matrix.architecture }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: argowei-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.architecture }}
+      ARGOWEI_DISCOVERY_INTERFACES: ""
     strategy:
       fail-fast: false
       matrix:
@@ -94,6 +97,46 @@ jobs:
           }
           test "$(login "$base")" != 403
           test "$(login http://attacker.example)" = 403
+
+      - name: Create the first admin and sign in through the proxy
+        shell: bash
+        env:
+          no_proxy: localhost
+        run: |
+          # Only use the loopback proxy and setup token of this job's disposable stack.
+          base=http://localhost:4200
+          test -n "$(docker compose ps -q backend)"
+          curl --fail --silent --show-error --max-time 10 "$base/api/auth/status" |
+            jq -e '.setup_required == true' >/dev/null
+
+          token=$(docker compose logs --no-color backend |
+            sed -nE 's/.*first-run setup token: ([A-Za-z0-9_-]+).*/\1/p')
+          [[ "$token" =~ ^[A-Za-z0-9_-]+$ ]]
+          username=compose-smoke
+          password=$(openssl rand -hex 18)
+          umask 077
+          cookie_jar=$(mktemp "$RUNNER_TEMP/argowei-session.XXXXXX")
+          trap 'rm -f -- "$cookie_jar"' EXIT
+
+          setup_status=$(printf '%s\n' "$token" "$username" "$password" |
+            jq -Rn '[inputs] | {setup_token: .[0], username: .[1], password: .[2]}' |
+            curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' \
+              --header "Origin: $base" --header 'Content-Type: application/json' \
+              --data-binary @- "$base/api/auth/setup")
+          test "$setup_status" = 201
+          curl --fail --silent --show-error --max-time 10 "$base/api/auth/status" |
+            jq -e '.setup_required == false' >/dev/null
+
+          printf '%s\n' "$username" "$password" |
+            jq -Rn '[inputs] | {username: .[0], password: .[1]}' |
+            curl --fail --silent --show-error --max-time 10 --output /dev/null \
+              --cookie-jar "$cookie_jar" --header "Origin: $base" \
+              --header 'Content-Type: application/json' --data-binary @- "$base/api/auth/login"
+
+          curl --fail --silent --show-error --max-time 10 --cookie "$cookie_jar" \
+            "$base/api/auth/me" | jq -e --arg user "$username" '.username == $user' >/dev/null
+          curl --fail --silent --show-error --max-time 10 --cookie "$cookie_jar" \
+            "$base/api/discovery/status" | jq -e '. == []' >/dev/null
 
       - name: Verify PostgreSQL backup and restore
         if: matrix.architecture == 'amd64'

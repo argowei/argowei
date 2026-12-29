@@ -5,7 +5,7 @@
 <p align="center">Self-hosted network inventory, service history and presence measurement.</p>
 <p align="center">
   <a href="https://argowei.github.io/">Interactive demo</a> ·
-  <a href="docs/DEPLOYMENT.md">Deployment</a> ·
+  <a href="docs/DEPLOYMENT.md#first-run-with-docker-compose">Linux quickstart</a> ·
   <a href="#research-and-reproducibility">Reproduce an experiment</a>
 </p>
 
@@ -29,9 +29,10 @@ See the [architecture](docs/ARCHITECTURE.md) for the boundaries between them.
 
 ## Get started
 
-Choose a setup in the [deployment guide](docs/DEPLOYMENT.md). Docker Compose uses host networking for LAN discovery and is intended for Linux. It serves a production frontend build on <http://localhost:4200>, with `/api` proxied to the backend on port 8000. The API applies pending database migrations at startup. On first launch, it logs a setup token for the initial admin account.
-
-Discovery is disabled until you configure an interface. The [technical reference](docs/TECHNICAL-REFERENCE.md#scheduled-discovery) shows the settings and required permissions.
+Follow the [Linux Compose quickstart](docs/DEPLOYMENT.md#first-run-with-docker-compose)
+to start the dashboard, create the initial admin and verify discovery on a
+LAN interface you choose. Discovery starts disabled. The
+[deployment guide](docs/DEPLOYMENT.md) also covers development and systemd setups.
 
 ## Documentation
 
