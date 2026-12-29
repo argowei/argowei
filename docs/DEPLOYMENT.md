@@ -19,6 +19,12 @@ interface.
 > 8000 and 4200 with a host firewall; use a TLS reverse proxy before entering
 > credentials across an untrusted network. See the [threat model](THREAT-MODEL.md).
 
+The API and `retention` command use `POSTGRES_USER`, `POSTGRES_PASSWORD`
+and `POSTGRES_DB` as literal values. If you previously URL-encoded a value
+as a workaround, enter its actual database value before upgrading. For
+example, `%2F` now means three characters. Use `/` for a slash. Tests and
+offline tools that take a single `DATABASE_URL` still use URL syntax.
+
 ## 1. Development
 
 Start the database and API. The API applies pending SQL migrations on startup
@@ -42,6 +48,9 @@ sudo setcap cap_net_raw+ep target/debug/argowei
 
 ## 2. systemd service (recommended for always-on)
 
+For a fresh installation, run these commands from the repository root.
+Keep the existing account and environment file when upgrading.
+
 ```bash
 cargo build --release -p argowei-api
 sudo install -m 0755 target/release/argowei-api /usr/local/bin/argowei-api
@@ -49,21 +58,36 @@ sudo install -m 0755 target/release/argowei-api /usr/local/bin/argowei-api
 sudo useradd --system --home-dir /var/lib/argowei --shell /usr/sbin/nologin argowei
 sudo install -d -o argowei -g argowei /var/lib/argowei
 sudo install -d -m 0750 -g argowei /etc/argowei
-sudo install -m 0640 -g argowei .env.example /etc/argowei/argowei.env   # then edit
+sudo test -e /etc/argowei/argowei.env ||
+  sudo install -m 0640 -g argowei .env.example /etc/argowei/argowei.env
+sudoedit /etc/argowei/argowei.env
+```
 
+Set a unique `POSTGRES_PASSWORD` before starting either service. For an
+existing database, match its role, password, database name, host and port.
+Editing the environment file does not change the password stored in an
+existing PostgreSQL volume.
+
+If you use the bundled database, set `POSTGRES_HOST=127.0.0.1` and start
+only PostgreSQL with the same environment file as the systemd unit.
+Skip this step if you already have a running PostgreSQL server.
+
+```bash
+sudo docker compose --env-file /etc/argowei/argowei.env up -d --wait db
+```
+
+Once PostgreSQL is ready, start the API. It applies pending migrations
+before serving requests.
+
+```bash
 sudo install -m 0644 deploy/argowei-api.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now argowei-api
 journalctl -u argowei-api -f      # shows the first-run setup token
 ```
 
-Edit `/etc/argowei/argowei.env`: set a unique `POSTGRES_PASSWORD`, and
-`POSTGRES_HOST` if the database is not on this machine.
 The unit grants only `CAP_NET_RAW` (ambient, so no `setcap` is needed) and
-sandboxes the process. Postgres can run in Docker (`docker compose up -d db`,
-bound to loopback) or natively.
-
-The API applies pending migrations before serving requests.
+sandboxes the process.
 
 ### Optional alert webhook
 

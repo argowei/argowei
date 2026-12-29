@@ -31,8 +31,7 @@ impl AppState {
     pub fn connect(settings: &Settings) -> Self {
         let db = PgPoolOptions::new()
             .acquire_timeout(Duration::from_secs(3))
-            .connect_lazy(&settings.database_url())
-            .expect("failed to build Postgres pool");
+            .connect_lazy_with(settings.database_options());
 
         let auth = AuthState::new(
             settings.cookie_secure,

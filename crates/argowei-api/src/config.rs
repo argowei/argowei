@@ -2,6 +2,7 @@
 //! [`Settings::from_env`]; `.env.example` shows the common ones.
 
 use argowei_core::risk::Weights;
+use sqlx::postgres::PgConnectOptions;
 
 /// Application settings.
 ///
@@ -126,16 +127,14 @@ impl Settings {
         }
     }
 
-    /// Postgres DSN, assembled from the discrete settings above.
-    pub fn database_url(&self) -> String {
-        format!(
-            "postgres://{}:{}@{}:{}/{}",
-            self.postgres_user,
-            self.postgres_password,
-            self.postgres_host,
-            self.postgres_port,
-            self.postgres_db
-        )
+    /// Keep the same literal values that PostgreSQL receives from Compose.
+    pub fn database_options(&self) -> PgConnectOptions {
+        PgConnectOptions::new_without_pgpass()
+            .host(&self.postgres_host)
+            .port(self.postgres_port)
+            .username(&self.postgres_user)
+            .password(&self.postgres_password)
+            .database(&self.postgres_db)
     }
 }
 
@@ -212,6 +211,28 @@ fn env_or(key: &str, default: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn postgres_settings_reach_the_pool_as_literal_values() {
+        use crate::state::AppState;
+        use sqlx::ConnectOptions;
+
+        let settings = Settings {
+            postgres_host: "127.0.0.1".into(),
+            postgres_port: 55432,
+            postgres_user: "lab%40user".into(),
+            postgres_password: "test%2F".into(),
+            postgres_db: "archive#1".into(),
+            ..Settings::from_env()
+        };
+        let options = AppState::connect(&settings).db.connect_options();
+        assert_eq!(options.get_host(), "127.0.0.1");
+        assert_eq!(options.get_port(), 55432);
+        assert_eq!(options.get_username(), "lab%40user");
+        assert_eq!(options.get_database(), Some("archive#1"));
+        // SQLx exposes the password only as part of a URL, where '%' becomes '%25'.
+        assert_eq!(options.to_url_lossy().password(), Some("test%252F"));
+    }
 
     #[test]
     fn risk_weights_inherit_defaults_and_distinguish_zero_from_omission() {

@@ -63,7 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(1)
             .acquire_timeout(std::time::Duration::from_secs(3))
-            .connect(&settings.database_url())
+            .connect_with(settings.database_options())
             .await?;
         let counts = if apply {
             retention::prune(&pool, before, batch_size).await?
