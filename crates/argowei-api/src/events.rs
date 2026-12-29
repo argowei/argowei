@@ -32,6 +32,7 @@ use sqlx::PgExecutor;
 use crate::device_summary::DeviceSummary;
 use crate::error::ApiError;
 use crate::state::AppState;
+use crate::time_bounds;
 
 /// Sample known sibling transactions *before* taking the page snapshot.
 /// If a sibling commits between this snapshot and the activity lookup,
@@ -307,8 +308,8 @@ async fn list(
     .bind(filter.device)
     .bind(filter.kind.map(EventKind::as_str))
     .bind(filter.severity.map(Severity::as_str))
-    .bind(filter.from)
-    .bind(filter.to)
+    .bind(filter.from.map(time_bounds::lower).transpose()?)
+    .bind(filter.to.map(time_bounds::upper))
     .bind(cursor_tx)
     .bind(cursor_id)
     .bind(newer)

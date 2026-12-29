@@ -140,6 +140,34 @@ async fn filters_narrow_the_timeline(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn submicrosecond_bounds_do_not_widen_the_timeline(pool: PgPool) {
+    let (h, cookie) = admin(pool).await;
+    for n in 0..=1 {
+        let at = t0() + chrono::Duration::microseconds(n);
+        record(&h.pool, at, None, &discovered(n)).await.unwrap();
+    }
+    settle_fixture(&h.pool).await;
+
+    let page = events(
+        &h,
+        &cookie,
+        "?from=2026-01-01T12:00:00.000000001Z&to=2026-01-01T12:00:00.000001Z&limit=1",
+    )
+    .await;
+    assert_eq!(page["items"][0]["payload"]["scan_id"], 1);
+    assert!(page["next_before"].is_null());
+
+    // Neither stored instant falls within this valid, narrower-than-one-microsecond window.
+    let empty = events(
+        &h,
+        &cookie,
+        "?from=2026-01-01T12:00:00.000000001Z&to=2026-01-01T12:00:00.000000999Z",
+    )
+    .await;
+    assert!(ids_of(&empty).is_empty());
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn pages_follow_each_other_without_gaps_or_repeats(pool: PgPool) {
     let (h, cookie) = admin(pool).await;
     for n in 0..7 {

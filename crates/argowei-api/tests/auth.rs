@@ -406,6 +406,31 @@ async fn audit_log_endpoint_filters_and_paginates(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn submicrosecond_bounds_do_not_widen_the_audit_log(pool: PgPool) {
+    let (h, cookie) = admin(pool).await;
+    sqlx::query(
+        "INSERT INTO audit_log (occurred_at, actor, action, outcome) VALUES \
+         ('1999-12-31T23:59:59.999999Z', 'test', 'first', 'success'), \
+         ('2000-01-01T00:00:00Z', 'test', 'second', 'success')",
+    )
+    .execute(&h.pool)
+    .await
+    .unwrap();
+
+    let page = send(
+        &h.app,
+        Method::GET,
+        "/api/audit-log?from=1999-12-31T23:59:59.999999Z&to=1999-12-31T23:59:59.999999999Z",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page.body["items"][0]["action"], "first");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn discovery_status_shows_failure_without_a_completed_scan(pool: PgPool) {
     use argowei_api::discovery::{DiscoveryError, ScanOutcome};
 

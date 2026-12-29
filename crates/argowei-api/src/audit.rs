@@ -22,6 +22,7 @@ use sqlx::PgExecutor;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::state::AppState;
+use crate::time_bounds;
 
 /// Actor recorded when no authenticated user is involved.
 pub const ANONYMOUS: &str = "anonymous";
@@ -304,8 +305,8 @@ async fn list(
     )
     .bind(&query.actor)
     .bind(&query.action)
-    .bind(query.from)
-    .bind(query.to)
+    .bind(query.from.map(time_bounds::lower).transpose()?)
+    .bind(query.to.map(time_bounds::upper))
     .bind(query.before)
     // One extra row tells us whether another page exists.
     .bind(limit + 1)
