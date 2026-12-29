@@ -1,8 +1,10 @@
 import { HttpTestingController } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 
+import { AuthService } from '../../core/auth.service';
 import { device, providePageTesting, sleep } from '../../testing';
 import { Overview } from './overview';
+import { ReviewStore } from './review-store';
 
 describe('Network overview', () => {
   beforeEach(() => {
@@ -67,6 +69,64 @@ describe('Network overview', () => {
     expect(el.textContent).toContain('No events recorded');
     expect(el.textContent).not.toContain('Selected interval');
     expect(el.querySelector<HTMLButtonElement>('.export-report')!.disabled).toBe(false);
+  });
+
+  it('keeps the review independent of the chart, latest list and alert state', async () => {
+    TestBed.inject(AuthService).session.set({ kind: 'authenticated', username: 'overview' });
+    const store = TestBed.inject(ReviewStore);
+    const prior = { cursor: 'old', at: '2026-03-11T12:00:00Z' };
+    store.write(prior);
+    const { el, fixture, http, load } = await render();
+    const { events, to } = load(24);
+    const change = {
+      id: 2,
+      cursor: 'new',
+      occurred_at: to,
+      severity: 'warning',
+      type: 'port.opened',
+      device: { id: 5, display_name: 'Server' },
+      payload: { port: 80, protocol: 'tcp', scan_id: 3 },
+      schema_version: 1,
+    };
+    const page = { items: [change], next_before: null, truncated: false };
+    events.flush(page);
+    fixture.detectChanges();
+    const click = (selector: string) => {
+      el.querySelector<HTMLButtonElement>(selector)!.click();
+      fixture.detectChanges();
+    };
+    const text = () => el.querySelector('.changes')!.textContent;
+    expect(text()).toContain('Port 80/tcp opened');
+    http.expectNone((req) => req.url === '/api/events');
+    click('.switcher');
+    click('.menu button:last-child');
+    http.expectOne('/api/events?limit=200&after=old').flush(page);
+    fixture.detectChanges();
+    expect(text()).toContain('changed from closed to open');
+    expect(text()).toContain('1 device');
+    expect(el.querySelector('.changes li a')?.getAttribute('href')).toBe('/devices/5');
+    click('.review-actions button');
+    http.expectOne('/api/events?limit=200&after=new').flush({ ...page, items: [] });
+    fixture.detectChanges();
+    expect(text()).toContain('No new changes since your review.');
+    expect(text()).toContain('Undo review');
+    click('.review-actions button');
+    http.expectOne('/api/events?limit=200&after=old').flush(page);
+    fixture.detectChanges();
+    expect(store.read()).toEqual(prior);
+    click('.interval:last-of-type');
+    expect(text()).toContain('Selected interval');
+    expect(el.querySelector('.review-actions')).toBeNull();
+    click('.changes .secondary');
+    load(24).events.flush(page);
+    fixture.detectChanges();
+    http.expectOne('/api/events?limit=200&after=old').flush(page);
+    fixture.detectChanges();
+    click('.switcher');
+    click('.menu button:first-child');
+    expect(text()).toContain('Port 80/tcp opened');
+    expect(el.querySelector('.review-actions')).toBeNull();
+    store.write(null);
   });
 
   it('keeps available panels usable without turning an unavailable feed into zero events', async () => {

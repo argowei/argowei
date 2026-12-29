@@ -12,7 +12,7 @@ export function eventTypeLabel(type: string): string {
  * read defensively: an older or newer schema version must not break the
  * timeline, it only gets a plainer description.
  */
-export function describeEvent(event: TimelineEvent): string {
+export function describeEvent(event: TimelineEvent, showTransition = false): string {
   const p = event.payload ?? {};
   const text = (key: string): string | null => (typeof p[key] === 'string' ? p[key] : null);
   const where = [text('ip'), text('interface') && `on ${text('interface')}`]
@@ -70,6 +70,10 @@ export function describeEvent(event: TimelineEvent): string {
     case 'port.opened':
     case 'port.closed': {
       const port = portName(p);
+      if (showTransition && port && event.schema_version === 1) {
+        const transition = event.type === 'port.opened' ? 'closed to open' : 'open to closed';
+        return `Port ${port} changed from ${transition} (${describeService(p['service'] as ServiceInfo)}).`;
+      }
       const verb = event.type === 'port.opened' ? 'opened' : 'closed';
       return `${port ? `Port ${port}` : 'A port'} ${verb} (${describeService(p['service'] as ServiceInfo)}) since the previous scan.`;
     }

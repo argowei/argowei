@@ -168,6 +168,29 @@ time {
   font-size: 0.76rem;
   white-space: nowrap;
 }
+.review-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border-top: 1px solid var(--line);
+  margin-top: 0.65rem;
+  padding-top: 0.7rem;
+  font-size: 0.8rem;
+}
+.review-actions span {
+  margin-right: auto;
+}
+.review-actions button {
+  margin: 0;
+  padding: 0.45rem 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 500;
+}
+.review-actions button:hover {
+  color: var(--accent-text);
+}
 @media (max-width: 580px) {
   .range button {
     min-height: 34px;

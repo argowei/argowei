@@ -118,12 +118,13 @@
 </section>
 <section class="overview-panel changes" aria-labelledby="recent-title">
   <header>
-    <h2 id="recent-title">{{ selected() ? 'Selected interval' : 'Latest changes' }}</h2>
     @if (selected()) {
+      <h2 id="recent-title">Selected interval</h2>
       <button type="button" class="secondary" (click)="resumeUpdates.emit()">
         Clear &amp; resume
       </button>
     } @else {
+      <app-review-switch [(reviewing)]="reviewing" />
       <a routerLink="/events">View timeline <span aria-hidden="true">→</span></a>
     }
   </header>
@@ -151,7 +152,7 @@
           @if (event.device; as device) {
             <a [routerLink]="['/devices', device.id]">{{ device.display_name }}</a>
           }
-          <p>{{ describe(event) }}</p>
+          <p>{{ describe(event, showReview()) }}</p>
         </div>
         <time [attr.datetime]="event.occurred_at" [title]="event.occurred_at">{{
           event.occurred_at | timeAgo
@@ -159,10 +160,74 @@
       </li>
     } @empty {
       <li class="empty">
-        {{
-          data() ? 'No events to display.' : loading() ? 'Loading changes…' : 'Timeline unavailable'
-        }}
+        @if (showReview()) {
+          @if (review.error()) {
+            Changes unavailable
+          } @else if (review.pending() || loading()) {
+            Loading changes…
+          } @else {
+            {{
+              review.checkpoint() ? 'No new changes since your review.' : 'No events to display.'
+            }}
+          }
+        } @else {
+          {{
+            data()
+              ? 'No events to display.'
+              : loading()
+                ? 'Loading changes…'
+                : 'Timeline unavailable'
+          }}
+        }
       </li>
     }
   </ol>
+  @if (showReview()) {
+    <footer class="review-actions">
+      <span role="status">
+        @if (review.error()) {
+          {{ review.error() }}
+        } @else if (review.pending()) {
+          Loading changes…
+        } @else if (review.more()) {
+          Partial results · {{ review.events().length }} changes
+        } @else if (review.checkpoint(); as checkpoint) {
+          @if (review.events().length) {
+            Since
+            <time [attr.datetime]="checkpoint.at" [title]="checkpoint.at">{{
+              checkpoint.at | date: reviewFormat(checkpoint.at)
+            }}</time>
+            · {{ review.devices() }} {{ review.devices() === 1 ? 'device' : 'devices' }}
+          } @else {
+            Reviewed {{ checkpoint.at | timeAgo }}
+          }
+        } @else {
+          First review · {{ review.events().length }}
+          {{ review.events().length === 1 ? 'change' : 'changes' }}
+        }
+      </span>
+      @if (review.missing()) {
+        <button type="button" (click)="review.reset()">Reset review</button>
+      } @else if (review.error() && review.more()) {
+        <button type="button" (click)="review.load(review.more())">Retry</button>
+      } @else if (review.error()) {
+        <button type="button" (click)="review.refresh()">Refresh</button>
+      } @else if (review.more(); as before) {
+        <button type="button" [disabled]="review.pending()" (click)="review.load(before)">
+          Load older changes
+        </button>
+      } @else {
+        @if (review.canUndo()) {
+          <button type="button" [disabled]="review.pending()" (click)="review.undo()">
+            Undo review
+          </button>
+        }
+        @if (review.events().length) {
+          <button type="button" [disabled]="review.pending()" (click)="review.mark()">
+            Mark as reviewed
+          </button>
+        }
+      }
+    </footer>
+  }
 </section>

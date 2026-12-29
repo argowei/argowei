@@ -71,6 +71,20 @@ occurrence time. The API pages in transaction order, so a partial page can
 omit events from any interval. Both the chart and the Markdown report flag
 partial results. Use the timeline to page through older records.
 
+Open **Latest changes** and choose **Since last review** to check changes
+independently of the chart period. The first review starts with the latest
+five records. **Mark as reviewed** saves the newest displayed timeline
+position and the review time for this account in this browser. It leaves
+alerts, trust levels and reports unchanged. **Undo review** restores the
+previous position while you stay on the overview.
+
+Subsequent reviews use the event cursor so late commits with earlier
+timestamps remain visible. A scan summary is omitted when the list shows
+the corresponding port or service changes. For more than 200 records, use
+**Load older changes** until you reach the previous review. The list stays
+fixed while paging. Events arriving after that snapshot appear on the next
+review. If the saved position is invalid, **Reset review** starts over.
+
 The 24-hour view has twelve two-hour intervals. The seven-day view uses seven
 24-hour intervals, even across daylight saving changes. The browser clock sets
 the inclusive query endpoints. Each internal boundary belongs to the interval

@@ -20,7 +20,7 @@ compare its two recorded scans.
 ## What you can investigate
 
 - **Which devices need review?** Filter by presence, type, group or trust. Inspect the naming and classification evidence before setting an override.
-- **What changed?** Explore events over 24 hours or seven days, compare recorded scans, review alerts and export a [Markdown summary](docs/TECHNICAL-REFERENCE.md#overview-and-reports).
+- **What changed?** Open **Latest changes → Since last review** to catch up, explore events over 24 hours or seven days, compare scans and export a [Markdown summary](docs/TECHNICAL-REFERENCE.md#overview-and-reports).
 - **What can this server see?** Compare recorded presence with current neighbor-cache and TCP evidence in the topology. A LAN host has a limited view of peer traffic. Hostnames and ARP responses alone cannot establish identity.
 
 Rust handles collection, the authenticated API and the CLI. PostgreSQL stores
