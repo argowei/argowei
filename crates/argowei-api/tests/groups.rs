@@ -6,6 +6,7 @@ use argowei_api::discovery::record_scan;
 use axum::http::{Method, StatusCode};
 use common::*;
 use serde_json::{json, Value};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
 
 const MAC: &str = "aa:bb:cc:00:00:01";
@@ -328,6 +329,44 @@ async fn unknown_groups_are_not_found(pool: PgPool) {
 
     assert_eq!(patch.status, StatusCode::NOT_FOUND);
     assert_eq!(delete.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn failed_group_response_reads_roll_back_the_edit_and_success_audit(
+    options: PgPoolOptions,
+    connection: PgConnectOptions,
+) {
+    let pool = options
+        .connect_with(connection.options([("lock_timeout", "100ms")]))
+        .await
+        .unwrap();
+    let (h, cookie) = admin(pool).await;
+    let before = groups(&h, &cookie).await;
+    let uri = format!("/api/groups/{}", group_id(&before, "IoT"));
+
+    // Both writes can proceed, but the device count needed for each reply
+    // must time out. Hold the lock until both requests have finished.
+    let mut blocker = h.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE devices IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    for (method, path, body) in [
+        (Method::POST, "/api/groups", json!({ "name": "Labor" })),
+        (
+            Method::PATCH,
+            uri.as_str(),
+            json!({ "description": "changed" }),
+        ),
+    ] {
+        let reply = send(&h.app, method, path, Some(&cookie), Some(body)).await;
+        assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+    }
+    blocker.rollback().await.unwrap();
+
+    assert_eq!(audit_count(&h, "group.create").await, 0);
+    assert_eq!(audit_count(&h, "group.update").await, 0);
+    assert_eq!(groups(&h, &cookie).await, before);
 }
 
 #[sqlx::test(migrations = "../../migrations")]

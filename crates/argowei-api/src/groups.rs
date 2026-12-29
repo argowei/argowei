@@ -12,7 +12,7 @@ use axum::{Extension, Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::PgPool;
+use sqlx::PgTransaction;
 
 use crate::audit::{self, mark_audited, AuditEntry, Outcome, RequestMeta};
 use crate::auth::AuthUser;
@@ -49,12 +49,23 @@ const SELECT_GROUPS: &str = "SELECT g.id, g.slug, g.name, g.description, g.is_sy
      WHERE ($1::int IS NULL OR g.id = $1) \
      GROUP BY g.id ORDER BY g.is_system DESC, g.id";
 
-async fn fetch_groups(db: &PgPool, only: Option<i32>) -> sqlx::Result<Vec<Group>> {
-    sqlx::query_as(SELECT_GROUPS).bind(only).fetch_all(db).await
+async fn list_groups(State(state): State<AppState>) -> Result<Json<Vec<Group>>, ApiError> {
+    let groups = sqlx::query_as(SELECT_GROUPS)
+        .bind(None::<i32>)
+        .fetch_all(&state.db)
+        .await?;
+    Ok(Json(groups))
 }
 
-async fn list_groups(State(state): State<AppState>) -> Result<Json<Vec<Group>>, ApiError> {
-    Ok(Json(fetch_groups(&state.db, None).await?))
+// Read the reply while we still hold the group row. A failed count must
+// roll back both the change and its success audit.
+async fn read_group_and_commit(mut tx: PgTransaction<'_>, id: i32) -> sqlx::Result<Group> {
+    let group = sqlx::query_as(SELECT_GROUPS)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(group)
 }
 
 // --- validation -----------------------------------------------------------
@@ -133,13 +144,7 @@ async fn create_group(
             ),
     )
     .await?;
-    tx.commit().await?;
-
-    let group = fetch_groups(&state.db, Some(id))
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(ApiError::Unavailable)?;
+    let group = read_group_and_commit(tx, id).await?;
     Ok(mark_audited(
         (StatusCode::CREATED, Json(group)).into_response(),
     ))
@@ -249,13 +254,7 @@ async fn update_group(
         )
         .await?;
     }
-    tx.commit().await?;
-
-    let group = fetch_groups(&state.db, Some(id))
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(ApiError::NotFound("no such group"))?;
+    let group = read_group_and_commit(tx, id).await?;
     let response = Json(group).into_response();
     let response = if changed {
         // Audited above; a request that changed nothing is left to the
