@@ -7,6 +7,63 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use sqlx::PgPool;
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn fractional_cutoff_prunes_only_older_rows_and_keeps_the_requested_audit_time(db: PgPool) {
+    let next = Utc.with_ymd_and_hms(2025, 1, 1, 0, 0, 0).unwrap();
+    let previous = next - Duration::microseconds(1);
+    let before = previous + Duration::nanoseconds(1);
+    let policy = PresencePolicy::default();
+    // Keep a third, newer scan so neither boundary is protected as the latest.
+    for at in [previous, next, next + Duration::microseconds(1)] {
+        record_scan(&db, "eth0", &[], at, &policy).await.unwrap();
+        sqlx::query(
+            "INSERT INTO scan_attempts (interface, attempted_at, outcome) \
+             VALUES ('eth0', $1, 'skipped')",
+        )
+        .bind(at)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+
+    let expected = DiscoveryCounts {
+        scans: 1,
+        attempts: 2,
+        sightings: 0,
+    };
+    assert_eq!(
+        preview(&db, previous).await.unwrap(),
+        DiscoveryCounts::default()
+    );
+    assert_eq!(preview(&db, before).await.unwrap(), expected);
+    assert_eq!(prune(&db, before, 1).await.unwrap(), expected);
+    assert_eq!(
+        preview(&db, next).await.unwrap(),
+        DiscoveryCounts::default()
+    );
+    assert_eq!(
+        preview(&db, next + Duration::microseconds(1))
+            .await
+            .unwrap(),
+        expected
+    );
+
+    let audit: serde_json::Value = sqlx::query_scalar(
+        "SELECT payload FROM audit_log WHERE action = 'retention.discovery.pruned'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(audit["before"], serde_json::json!(before));
+    let through: (DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
+        "SELECT pruned_through, scanned_through FROM discovery_retention WHERE interface = 'eth0'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(through, (previous, previous));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn cleanup_preserves_live_presence_and_journals_committed_batches(db: PgPool) {
     let origin = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
     let at = |minutes| origin + Duration::minutes(minutes);

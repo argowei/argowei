@@ -9,6 +9,7 @@ use serde_json::json;
 use sqlx::{PgPool, PgTransaction};
 
 use crate::audit::{self, AuditEntry, Outcome};
+use crate::time_bounds;
 
 const ELIGIBLE_SCANS: &str = "SELECT s.id, s.interface, s.scanned_at FROM discovery_scans s \
     WHERE s.scanned_at < $1 AND s.scanned_at < ( \
@@ -57,6 +58,11 @@ pub struct DiscoveryCounts {
     pub sightings: i64,
 }
 
+fn exclusive_cutoff(before: DateTime<Utc>) -> sqlx::Result<DateTime<Utc>> {
+    time_bounds::ceil_microsecond(before)
+        .ok_or_else(|| sqlx::Error::InvalidArgument("retention cutoff is out of range".into()))
+}
+
 pub async fn preview(pool: &PgPool, before: DateTime<Utc>) -> sqlx::Result<DiscoveryCounts> {
     sqlx::query_as(&format!(
         "WITH eligible AS ({ELIGIBLE_SCANS}) SELECT \
@@ -65,7 +71,7 @@ pub async fn preview(pool: &PgPool, before: DateTime<Utc>) -> sqlx::Result<Disco
           (SELECT count(*) FROM scan_attempts WHERE scan_id IS NULL AND attempted_at < $1) AS attempts, \
           (SELECT count(*) FROM device_sightings WHERE scan_id IN (SELECT id FROM eligible)) AS sightings"
     ))
-    .bind(before)
+    .bind(exclusive_cutoff(before)?)
     .fetch_one(pool)
     .await
 }
@@ -97,6 +103,7 @@ async fn prune_batch(
     before: DateTime<Utc>,
     limit: i64,
 ) -> sqlx::Result<DiscoveryCounts> {
+    let cutoff = exclusive_cutoff(before)?;
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *tx)
@@ -111,7 +118,7 @@ async fn prune_batch(
     let scans: Vec<(i64, String, DateTime<Utc>)> = sqlx::query_as(&format!(
         "{ELIGIBLE_SCANS} ORDER BY s.scanned_at, s.id LIMIT $2 FOR UPDATE OF s SKIP LOCKED"
     ))
-    .bind(before)
+    .bind(cutoff)
     .bind(limit)
     .fetch_all(&mut *tx)
     .await?;
@@ -123,7 +130,7 @@ async fn prune_batch(
          ) DELETE FROM scan_attempts WHERE scan_id = ANY($3) OR id IN (SELECT id FROM standalone) \
          RETURNING interface, attempted_at",
     )
-    .bind(before)
+    .bind(cutoff)
     .bind(limit)
     .bind(&ids)
     .fetch_all(&mut *tx)
