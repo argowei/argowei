@@ -4,7 +4,7 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { NavigationEnd, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { BehaviorSubject, filter, firstValueFrom, of } from 'rxjs';
+import { BehaviorSubject, ReplaySubject, filter, firstValueFrom, of, tap } from 'rxjs';
 
 import * as graph from '../../../../public/topology-graph.js';
 import { AuthService } from '../../core/auth.service';
@@ -47,12 +47,16 @@ describe('Topology history', () => {
       },
     ];
     const feed = new BehaviorSubject({ state: 'live', snapshot: { interfaces }, notice: '' });
+    const inventoryLoaded = new ReplaySubject<void>(1);
     TestBed.configureTestingModule({
       providers: [
         ...providePageTesting(),
         provideLocationMocks(),
         { provide: LOAD_TOPOLOGY, useValue: async () => graph },
-        { provide: DevicesService, useValue: { list: () => of(devices) } },
+        {
+          provide: DevicesService,
+          useValue: { list: () => of(devices).pipe(tap(() => inventoryLoaded.next())) },
+        },
         {
           provide: ObservationsService,
           useValue: { watch: () => feed },
@@ -82,10 +86,14 @@ describe('Topology history', () => {
       await completed;
       await harness.fixture.whenStable();
     };
-    await vi.waitFor(() => expect(scope().options.length).toBe(2));
+    // The observation feed populates the scope before the first inventory
+    // poll. Wait for that poll, then let Angular apply the selected RouterLink.
+    await firstValueFrom(inventoryLoaded);
+    expect(scope().options.length).toBe(2);
     scope().value = 'lab';
     scope().dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(link()).toBe('/devices/1'));
+    await harness.fixture.whenStable();
+    expect(link()).toBe('/devices/1');
     const open = () => navigate(() => find('#inventory-link').click());
     const back = () => navigate(() => location.back());
     return {

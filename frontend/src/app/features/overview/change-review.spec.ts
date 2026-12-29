@@ -1,4 +1,5 @@
 import { HttpTestingController } from '@angular/common/http/testing';
+import { EnvironmentInjector, createEnvironmentInjector } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
 import { AuthService } from '../../core/auth.service';
@@ -69,6 +70,55 @@ describe('Change review', () => {
     expect(store.read()).toBeNull();
     request().flush(page([event(3), event(2), event(1)]));
     expect(review.canUndo()).toBe(false);
+  });
+
+  it('restores the saved position but leaves undo behind when reopening the overview', () => {
+    review.refresh();
+    request().flush(page([event(2)]));
+    review.mark();
+    request().flush(page([]));
+    expect(review.canUndo()).toBe(true);
+
+    const injector = createEnvironmentInjector(
+      [ChangeReview, ReviewStore],
+      TestBed.inject(EnvironmentInjector),
+    );
+    try {
+      const reopened = injector.get(ChangeReview);
+      reopened.refresh();
+      const newer = request();
+      expect(newer.request.params.get('after')).toBe('opaque-2');
+      newer.flush(page([event(3)]));
+      expect(reopened.checkpoint()).toEqual(review.checkpoint());
+      expect(reopened.events()).toEqual([event(3)]);
+      expect(reopened.canUndo()).toBe(false);
+    } finally {
+      injector.destroy();
+    }
+  });
+
+  it('only offers a reset for a rejected cursor and waits for an explicit reset', () => {
+    store.write(saved);
+    review.refresh();
+    request().flush({}, { status: 503, statusText: 'Unavailable' });
+    expect(review.missing()).toBe(false);
+    review.reset();
+    expect(store.read()).toEqual(saved);
+    http.expectNone((req) => req.url === '/api/events');
+
+    review.refresh();
+    request().flush({}, { status: 400, statusText: 'Bad Request' });
+    expect(review.missing()).toBe(true);
+    expect(store.read()).toEqual(saved);
+    http.expectNone((req) => req.url === '/api/events');
+    review.reset();
+    const fresh = request();
+    expect(fresh.request.params.has('after')).toBe(false);
+    fresh.flush(page([event(3)]));
+    expect(store.read()).toBeNull();
+    expect(review.missing()).toBe(false);
+    expect(review.error()).toBe('');
+    expect(review.events()).toEqual([event(3)]);
   });
 
   it('holds a truncated review still, retries a failed page and stops at the original cursor', () => {
