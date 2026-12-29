@@ -55,10 +55,8 @@ export class ChangeReview {
   readonly more = signal<string | null>(null);
 
   pause(): void {
-    this.request?.unsubscribe();
-    this.pending.set(false);
+    this.clearPageState();
     this.items.set([]);
-    this.paging = false;
   }
 
   sync(): void {
@@ -66,13 +64,20 @@ export class ChangeReview {
     if (!this.paging && !this.pending()) this.refresh();
   }
 
-  refresh(): void {
+  // A continuation cursor and recovery actions belong to the loaded page.
+  // Neither can be reused while the chart is resuming after a selection.
+  private clearPageState(): void {
     this.request?.unsubscribe();
+    this.request = undefined;
     this.paging = false;
     this.missing.set(false);
     this.pending.set(false);
     this.error.set('');
     this.more.set(null);
+  }
+
+  refresh(): void {
+    this.clearPageState();
     try {
       const current = this.store.read();
       if (!same(current, this.checkpoint())) {
@@ -88,7 +93,7 @@ export class ChangeReview {
   }
 
   load(before: string | null = null): void {
-    if (this.pending()) return;
+    if (this.pending() || before !== this.more()) return;
     const checkpoint = this.checkpoint();
     const position = before ? { before } : checkpoint ? { after: checkpoint.cursor } : null;
     this.error.set('');

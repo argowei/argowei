@@ -111,17 +111,21 @@ describe('Network overview', () => {
     expect(text()).toContain('No new changes since your review.');
     expect(text()).toContain('Undo review');
     click('.review-actions button');
-    http.expectOne('/api/events?limit=200&after=old').flush(page);
+    http.expectOne('/api/events?limit=200&after=old').flush({ ...page, truncated: true });
     fixture.detectChanges();
     expect(store.read()).toEqual(prior);
+    expect(text()).toContain('Load older changes');
     click('.interval:last-of-type');
     expect(text()).toContain('Selected interval');
     expect(el.querySelector('.review-actions')).toBeNull();
     click('.changes .secondary');
+    // The rolling chart is still loading. Its previous review page is gone.
+    expect(text()).not.toContain('Load older changes');
     load(24).events.flush(page);
     fixture.detectChanges();
     http.expectOne('/api/events?limit=200&after=old').flush(page);
     fixture.detectChanges();
+    expect(text()).toContain('Mark as reviewed');
     click('.switcher');
     click('.menu button:first-child');
     expect(text()).toContain('Port 80/tcp opened');

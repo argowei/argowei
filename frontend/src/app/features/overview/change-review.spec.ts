@@ -147,6 +147,39 @@ describe('Change review', () => {
     expect(store.read()?.cursor).toBe('opaque-5');
   });
 
+  it('rejects a stale page request after pausing and resumes from the saved review', () => {
+    store.write(saved);
+    const first = Array.from({ length: 200 }, (_, index) => event(202 - index));
+    review.refresh();
+    request().flush(page(first, true));
+    const older = review.more();
+    expect(older).toBe('opaque-3');
+    review.pause();
+    expect(review.more()).toBeNull();
+    review.load(older);
+    http.expectNone((req) => req.url === '/api/events');
+    review.sync();
+    const resumed = request();
+    expect(resumed.request.params.get('after')).toBe(saved.cursor);
+    resumed.flush(page(first, true));
+    review.load(review.more());
+    request().flush(page([event(2), event(1)]));
+    expect(review.events()).toEqual([...first, event(2)]);
+    expect(store.read()).toEqual(saved);
+  });
+
+  it('drops stale reset actions when leaving a failed review', () => {
+    store.write(saved);
+    review.refresh();
+    request().flush({}, { status: 400, statusText: 'Bad Request' });
+    expect(review.missing()).toBe(true);
+    review.pause();
+    review.reset();
+    expect(store.read()).toEqual(saved);
+    expect(review.missing()).toBe(false);
+    expect(review.error()).toBe('');
+  });
+
   it('does not silently accept a missing boundary or a stale tab', () => {
     store.write(saved);
     review.refresh();
