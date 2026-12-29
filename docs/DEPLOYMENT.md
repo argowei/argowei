@@ -242,23 +242,36 @@ Read the database name from the running backend so backups follow a recovery
 cutover. If the backend is stopped, set `source_db` explicitly to its database
 name in place of the lookup.
 
+Run this example in Bash on Linux. It saves archives under
+`~/.local/state/argowei/backups` or `$XDG_STATE_HOME/argowei/backups` if
+configured. Keep this directory outside the source checkout and Docker
+build contexts.
+
 ```bash
 (
   set -eu
   source_db=$(docker compose exec -T backend printenv POSTGRES_DB)
   test -n "$source_db"
   umask 077
-  backup=$(mktemp ./argowei-db.XXXXXXXX.dump)
+  backup_dir="${XDG_STATE_HOME:-$HOME/.local/state}/argowei/backups"
+  mkdir -p -- "$backup_dir"
+  pending=$(mktemp "$backup_dir/argowei-db.XXXXXXXX.dump.partial")
+  trap 'rm -f -- "$pending"' EXIT
   docker compose exec -T db sh -ceu '
     exec pg_dump --format=custom -U "$POSTGRES_USER" -d "$1"
-  ' sh "$source_db" > "$backup"
-  docker compose exec -T db pg_restore --list < "$backup" >/dev/null
+  ' sh "$source_db" > "$pending"
+  docker compose exec -T db pg_restore --list < "$pending" >/dev/null
+  backup=${pending%.partial}
+  mv -nT -- "$pending" "$backup"
+  test ! -e "$pending"
   printf 'Backup archive: %s\n' "$backup"
 )
 ```
 
-Retain the file only if all commands succeed. The list check reads the archive
-catalog. A restore into a fresh database checks that its contents can be loaded.
+Use the printed `.dump` path for recovery. The command checks the archive
+catalog before renaming the file and leaves existing backups untouched.
+Discard any `.partial` file left by an interrupted run. Verify the archive
+contents with a restore into a fresh database.
 
 ### Restore and verify a backup
 

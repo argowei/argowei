@@ -14,4 +14,6 @@ crates/argowei-api/app/
 
 data/
 *.log
+**/*.dump
+**/*.dump.partial
 docker-compose.override.yml

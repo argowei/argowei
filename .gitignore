@@ -31,6 +31,8 @@ Thumbs.db
 # Runtime data
 data/
 *.log
+*.dump
+*.dump.partial
 
 # Local Docker/runtime overrides
 docker-compose.override.yml
