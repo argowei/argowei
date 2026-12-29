@@ -41,6 +41,39 @@ async fn label_and_notes_round_trip(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn an_unreadable_address_rolls_back_the_edit_audit_and_risk_history(pool: PgPool) {
+    let (h, cookie, id) = setup(pool).await;
+    // The database accepts new source strings before this API can decode them.
+    sqlx::query(
+        "INSERT INTO device_addresses (device_id, ip_address, protocol, source) \
+         VALUES ($1, '192.0.2.1', 'ipv4', 'unknown-source')",
+    )
+    .bind(id)
+    .execute(&h.pool)
+    .await
+    .unwrap();
+
+    let reply = patch_device(
+        &h,
+        &cookie,
+        id,
+        json!({ "label": "Office", "trust_level": "trusted" }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+
+    let stored: (Option<String>, String) =
+        sqlx::query_as("SELECT label, trust_level FROM devices WHERE id = $1")
+            .bind(id)
+            .fetch_one(&h.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, (None, "unknown".into()));
+    assert_eq!(audit_count(&h, "device.update").await, 0);
+    assert_eq!(count(&h.pool, "device_risk_history").await, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn a_device_without_a_label_shows_its_discovered_name(pool: PgPool) {
     let (h, cookie, _) = setup(pool).await;
 

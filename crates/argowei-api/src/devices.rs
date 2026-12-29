@@ -19,7 +19,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
-use sqlx::{FromRow, PgPool, Row};
+use sqlx::{FromRow, PgPool, PgTransaction, Row};
 
 use crate::audit::{self, mark_audited, AuditEntry, Outcome, RequestMeta};
 use crate::auth::AuthUser;
@@ -205,30 +205,42 @@ pub fn router() -> Router<AppState> {
 async fn list_devices(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<DeviceWithAddresses>>, ApiError> {
-    Ok(Json(list_with_addresses(&state.db, None).await?))
+    let mut tx = inventory_snapshot(&state.db).await?;
+    let devices = list_with_addresses(&mut tx, None).await?;
+    tx.commit().await?;
+    Ok(Json(devices))
 }
 
 async fn get_device(
     State(state): State<AppState>,
     Path(id): Path<i32>,
 ) -> Result<Json<DeviceWithAddresses>, ApiError> {
-    list_with_addresses(&state.db, Some(id))
+    let mut tx = inventory_snapshot(&state.db).await?;
+    let device = read_device(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(Json(device))
+}
+
+async fn inventory_snapshot(db: &PgPool) -> sqlx::Result<PgTransaction<'static>> {
+    db.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .await
+}
+
+async fn read_device(tx: &mut PgTransaction<'_>, id: i32) -> Result<DeviceWithAddresses, ApiError> {
+    list_with_addresses(tx, Some(id))
         .await?
         .into_iter()
         .next()
-        .map(Json)
         .ok_or(ApiError::NotFound("no such device"))
 }
 
-/// Read devices, addresses and names from one snapshot. Separate queries
-/// avoid multiplying the address and name rows for each device.
+/// Separate queries avoid multiplying address and name rows. GET uses one
+/// snapshot. PATCH holds the device row lock that discovery and name updates
+/// must also acquire before their changes can become visible.
 async fn list_with_addresses(
-    db: &PgPool,
+    tx: &mut PgTransaction<'_>,
     only: Option<i32>,
 ) -> Result<Vec<DeviceWithAddresses>, sqlx::Error> {
-    let mut tx = db
-        .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .await?;
     let devices = sqlx::query_as::<_, DeviceRow>(
         "SELECT d.id, d.name, d.name_source, d.label, d.notes, d.group_id, g.name AS group_name, \
                 d.trust_level, d.type_override, d.inferred_type, d.inferred_confidence, \
@@ -237,11 +249,10 @@ async fn list_with_addresses(
          WHERE ($1::int IS NULL OR d.id = $1) ORDER BY d.last_seen DESC",
     )
     .bind(only)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
 
     if devices.is_empty() {
-        tx.commit().await?;
         return Ok(Vec::new());
     }
 
@@ -252,7 +263,7 @@ async fn list_with_addresses(
          FROM device_addresses WHERE device_id = ANY($1)",
     )
     .bind(&device_ids)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
 
     let names: Vec<(i32, String, String, DateTime<Utc>)> = sqlx::query_as(
@@ -260,9 +271,8 @@ async fn list_with_addresses(
          WHERE device_id = ANY($1)",
     )
     .bind(&device_ids)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
-    tx.commit().await?;
 
     #[derive(Default)]
     struct Details {
@@ -493,13 +503,9 @@ async fn update_device(
             history::record(&mut tx, id, state.risk_weights(), Reason::TrustChanged).await?;
         }
     }
+    // A failed reply query must also roll back the edit, audit and risk history.
+    let device = read_device(&mut tx, id).await?;
     tx.commit().await?;
-
-    let device = list_with_addresses(&state.db, Some(id))
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(ApiError::NotFound("no such device"))?;
 
     let response = Json(device).into_response();
     let response = if changed {
