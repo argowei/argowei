@@ -193,18 +193,7 @@ fn validate_window_ids(study: &Study) -> Result<(), String> {
     let mut ordered = Vec::new();
     for window in &study.traces {
         match (study.schema_version, window.window_id.as_deref()) {
-            (3, Some(id)) if !id.trim().is_empty() && ids.insert(id) => {
-                let mac = window.mac_address.to_ascii_lowercase();
-                let device = window.device_id.as_str();
-                if mac_by_device.entry(device).or_insert_with(|| mac.clone()) != &mac
-                    || *device_by_mac.entry(mac).or_insert(device) != device
-                {
-                    return Err(
-                        "device IDs and MAC addresses must map one-to-one within a study".into(),
-                    );
-                }
-                ordered.push(window);
-            }
+            (3, Some(id)) if !id.trim().is_empty() && ids.insert(id) => ordered.push(window),
             (3, _) => {
                 return Err(
                     "window IDs must be nonempty and unique in study schema_version 3".into(),
@@ -213,6 +202,13 @@ fn validate_window_ids(study: &Study) -> Result<(), String> {
             (_, Some(_)) => return Err("window_id requires study schema_version 3".into()),
             (_, None) if ids.insert(&window.device_id) => {}
             (_, None) => return Err("device IDs must be unique".into()),
+        }
+        let mac = window.mac_address.as_str();
+        let device = window.device_id.as_str();
+        if *mac_by_device.entry(device).or_insert(mac) != mac
+            || *device_by_mac.entry(mac).or_insert(device) != device
+        {
+            return Err("device IDs and MAC addresses must map one-to-one within a study".into());
         }
     }
     ordered.sort_by_key(|window| (&window.device_id, window.start));
@@ -230,7 +226,7 @@ fn validate_window_ids(study: &Study) -> Result<(), String> {
     Ok(())
 }
 
-fn prepare_study(study: Study) -> Result<PreparedStudy, String> {
+fn prepare_study(mut study: Study) -> Result<PreparedStudy, String> {
     if !matches!(study.schema_version, 1..=3)
         || study.dataset.kind != "lab"
         || study.traces.is_empty()
@@ -254,6 +250,10 @@ fn prepare_study(study: Study) -> Result<PreparedStudy, String> {
         if value.trim().is_empty() {
             return Err("dataset provenance fields must not be blank".into());
         }
+    }
+    // Use the same key for identity checks and the inventory lookup.
+    for window in &mut study.traces {
+        window.mac_address.make_ascii_lowercase();
     }
     validate_window_ids(&study)?;
     let expected_policy = (
@@ -281,11 +281,10 @@ fn prepare_study(study: Study) -> Result<PreparedStudy, String> {
             return Err("departure windows require study schema_version 2".into());
         }
         let departure_windows = windows(&window, &ground_truth)?;
-        let mac = window.mac_address.to_ascii_lowercase();
         prepared.push(PreparedWindow {
             start: window.start,
             end: window.end,
-            mac,
+            mac: window.mac_address,
             trace: ReplayTrace {
                 device_id: window.device_id,
                 window_id: window.window_id,
@@ -543,6 +542,7 @@ mod tests {
         first["window_id"] = json!("first");
         first["end"] = json!(boundary);
         second["window_id"] = json!("second");
+        second["mac_address"] = json!(MAC.to_ascii_uppercase());
         second["start"] = json!(boundary);
         second["ground_truth"][0]["at"] = json!(boundary);
         study["traces"] = json!([second, first]);
@@ -555,7 +555,10 @@ mod tests {
         assert_eq!(report["schema_version"], 4);
         assert_eq!(report["device_count"], 1);
         assert_eq!(report["devices"][0]["methods"][0]["trace_count"], 2);
-        assert!(!String::from_utf8(bytes).unwrap().contains(MAC));
+        assert!(!String::from_utf8(bytes)
+            .unwrap()
+            .to_ascii_lowercase()
+            .contains(MAC));
 
         let mut overlap = study.clone();
         overlap["traces"][1]["end"] = json!(boundary + Duration::milliseconds(1));
@@ -794,6 +797,25 @@ mod tests {
         let second = study["traces"][0].clone();
         study["traces"].as_array_mut().unwrap().push(second);
         assert!(study_error(study).contains("device IDs must be unique"));
+    }
+
+    #[test]
+    fn legacy_studies_cannot_count_one_mac_under_two_pseudonyms() {
+        use serde_json::json;
+
+        for version in [1, 2] {
+            let mut study = minimal_study();
+            study["schema_version"] = json!(version);
+            let mut second = study["traces"][0].clone();
+            second["device_id"] = json!("device-2");
+            second["mac_address"] = json!(MAC.to_ascii_uppercase());
+            study["traces"].as_array_mut().unwrap().push(second);
+
+            assert!(study_error(study.clone()).contains("one-to-one"));
+
+            study["traces"][1]["mac_address"] = json!("aa:bb:cc:00:00:02");
+            assert!(prepare_fixture(study).is_ok());
+        }
     }
 
     #[test]

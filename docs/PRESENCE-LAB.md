@@ -43,19 +43,21 @@ artifact alongside the original independent logs. Manually authored labels
 remain supported; their uncertainty and completeness still need justification.
 
 Write a local `study.json` with the following shape. Times are UTC ISO 8601
-timestamps. The `end` boundary is exclusive. The MAC is used only for the
-local database lookup and is omitted from the generated replay file.
-Study version 1 exports replay input version 2. Set the study to version 2
-to include `departure_windows` from the reference converter. The exporter
-validates these windows and writes replay input version 3.
+timestamps. The `end` boundary is exclusive. The exporter compares MAC
+addresses case-insensitively and omits them from the replay file.
 
-Study version 3 writes replay input version 4. Add a unique, nonempty
-`window_id` to each trace and repeat the same `device_id` and MAC for each
-physical device. The exporter checks that each pseudonym and MAC map to each
-other, and that windows for the same device are disjoint. Adjacent half-open
-windows may share a boundary. This export supports a stable MAC per device
-within one study. The public replay keeps the pseudonyms and relative
-timestamps. Private MACs and absolute timestamps stay in the local study.
+Study versions 1 and 2 allow one trace per device. Both `device_id` and
+`mac_address` must be unique within the file. Study version 1 exports
+replay input version 2. Study version 2 validates `departure_windows` from
+the reference converter and writes replay input version 3.
+
+For repeated windows of the same device, use study version 3. It writes
+replay input version 4. Give each trace a unique, nonempty `window_id` and
+keep the same `device_id` and MAC for each physical device. The exporter
+checks that pseudonyms and MACs map one-to-one. Windows for the same
+device may share a boundary but cannot overlap. The replay file contains
+pseudonyms and relative timestamps.
+
 Study boundaries and reference labels must use whole milliseconds without leap
 seconds. Finer precision is rejected so an uncertain reference interval is not
 silently shortened by truncation. Normalize independent logs conservatively
