@@ -101,6 +101,23 @@ struct Observation {
     outcome: &'static str,
 }
 
+// Only prepared studies reach the database. Keep lookup keys separate from
+// the serializable trace, which contains the operator's pseudonym.
+struct PreparedStudy {
+    schema_version: u8,
+    dataset: Dataset,
+    policy: Policy,
+    expected_policy: (i64, i64),
+    windows: Vec<PreparedWindow>,
+}
+
+struct PreparedWindow {
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    mac: String,
+    trace: ReplayTrace,
+}
+
 #[derive(sqlx::FromRow)]
 struct Attempt {
     attempted_at: DateTime<Utc>,
@@ -213,7 +230,7 @@ fn validate_window_ids(study: &Study) -> Result<(), String> {
     Ok(())
 }
 
-async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
+fn prepare_study(study: Study) -> Result<PreparedStudy, String> {
     if !matches!(study.schema_version, 1..=3)
         || study.dataset.kind != "lab"
         || study.traces.is_empty()
@@ -239,17 +256,12 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
         }
     }
     validate_window_ids(&study)?;
-    // A single read-only snapshot keeps the inventory lookup, completeness
-    // check, attempts and sightings consistent while discovery is running.
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| format!("cannot start export snapshot: {e}"))?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| format!("cannot configure export snapshot: {e}"))?;
-    let mut traces = Vec::with_capacity(study.traces.len());
+    let expected_policy = (
+        i64::from(study.policy.offline_after_missed_scans),
+        i64::try_from(study.policy.offline_after_secs)
+            .map_err(|_| "study policy exceeds BIGINT seconds")?,
+    );
+    let mut prepared = Vec::with_capacity(study.traces.len());
     for window in study.traces {
         exact_reference_time(window.start)?;
         exact_reference_time(window.end)?;
@@ -264,35 +276,73 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
         if duration_ms == 0 {
             return Err("trace duration must be positive".into());
         }
-        let pruned_through: Option<DateTime<Utc>> = sqlx::query_scalar(
-            "SELECT pruned_through FROM discovery_retention WHERE interface = $1",
-        )
-        .bind(&window.interface)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|e| format!("cannot check discovery retention: {e}"))?;
-        if let Some(through) = pruned_through.filter(|through| *through >= window.start) {
-            return Err(format!(
-                "device {}: discovery evidence was pruned through {}; use a later window or a preserved export",
-                window.device_id, through.to_rfc3339()
-            ));
-        }
         let ground_truth = labels(&window)?;
         if study.schema_version < 2 && !window.departure_windows.is_empty() {
             return Err("departure windows require study schema_version 2".into());
         }
         let departure_windows = windows(&window, &ground_truth)?;
         let mac = window.mac_address.to_ascii_lowercase();
+        prepared.push(PreparedWindow {
+            start: window.start,
+            end: window.end,
+            mac,
+            trace: ReplayTrace {
+                device_id: window.device_id,
+                window_id: window.window_id,
+                interface: window.interface,
+                duration_ms,
+                observations: Vec::new(),
+                ground_truth,
+                departure_windows,
+            },
+        });
+    }
+    Ok(PreparedStudy {
+        schema_version: study.schema_version,
+        dataset: study.dataset,
+        policy: study.policy,
+        expected_policy,
+        windows: prepared,
+    })
+}
+
+async fn export(pool: &PgPool, study: PreparedStudy) -> Result<ReplayInput, String> {
+    // A single read-only snapshot keeps the inventory lookup, completeness
+    // check, attempts and sightings consistent while discovery is running.
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("cannot start export snapshot: {e}"))?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("cannot configure export snapshot: {e}"))?;
+    let mut traces = Vec::with_capacity(study.windows.len());
+    for window in study.windows {
+        let mut trace = window.trace;
+        let pruned_through: Option<DateTime<Utc>> = sqlx::query_scalar(
+            "SELECT pruned_through FROM discovery_retention WHERE interface = $1",
+        )
+        .bind(&trace.interface)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| format!("cannot check discovery retention: {e}"))?;
+        if let Some(through) = pruned_through.filter(|through| *through >= window.start) {
+            return Err(format!(
+                "device {}: discovery evidence was pruned through {}; use a later window or a preserved export",
+                trace.device_id, through.to_rfc3339()
+            ));
+        }
         let known: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM devices WHERE mac_address = $1)")
-                .bind(&mac)
+                .bind(&window.mac)
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(|e| format!("cannot look up device: {e}"))?;
         if !known {
             return Err(format!(
                 "device {} has no inventory record",
-                window.device_id
+                trace.device_id
             ));
         }
         let unjournaled: bool = sqlx::query_scalar(
@@ -302,7 +352,7 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
              WHERE s.interface = $1 AND s.scanned_at >= $2 AND s.scanned_at < $3 \
              AND a.id IS NULL)",
         )
-        .bind(&window.interface)
+        .bind(&trace.interface)
         .bind(window.start)
         .bind(window.end)
         .fetch_one(&mut *tx)
@@ -311,7 +361,7 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
         if unjournaled {
             return Err(format!(
                 "window for {} contains completed scans without attempt records",
-                window.device_id
+                trace.device_id
             ));
         }
         let rows: Vec<Attempt> = sqlx::query_as(
@@ -325,24 +375,23 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
              WHERE a.interface = $1 AND a.attempted_at >= $2 AND a.attempted_at < $3 \
              ORDER BY a.attempted_at, a.id",
         )
-        .bind(&window.interface)
+        .bind(&trace.interface)
         .bind(window.start)
         .bind(window.end)
-        .bind(&mac)
+        .bind(&window.mac)
         .fetch_all(&mut *tx)
         .await
         .map_err(|e| format!("cannot read scan attempts: {e}"))?;
-        let mut observations = Vec::new();
         let mut previous = None;
         let mut has_non_skipped = false;
         for row in rows {
             if row.outcome == "completed"
-                && (row.scan_interface.as_deref() != Some(window.interface.as_str())
+                && (row.scan_interface.as_deref() != Some(trace.interface.as_str())
                     || row.scanned_at != Some(row.attempted_at))
             {
                 return Err(format!(
                     "completed attempt has mismatched scan interface or timestamp for {}",
-                    window.device_id
+                    trace.device_id
                 ));
             }
             if row.outcome == "completed" {
@@ -350,18 +399,14 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
                 if recorded.0.is_none() || recorded.1.is_none() {
                     return Err(format!(
                         "completed attempt has no recorded presence policy for {}; use a window after migration 0012",
-                        window.device_id
+                        trace.device_id
                     ));
                 }
-                let expected = (
-                    i64::from(study.policy.offline_after_missed_scans),
-                    i64::try_from(study.policy.offline_after_secs)
-                        .map_err(|_| "study policy exceeds BIGINT seconds")?,
-                );
+                let expected = study.expected_policy;
                 if recorded != (Some(expected.0), Some(expected.1)) {
                     return Err(format!(
                         "recorded presence policy differs from study policy for {}; use a separate study for each policy or correct the study",
-                        window.device_id
+                        trace.device_id
                     ));
                 }
             }
@@ -369,7 +414,7 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
             if previous.is_some_and(|at| at >= at_ms) {
                 return Err(format!(
                     "scan attempts share one millisecond for {}; narrow or repair the window",
-                    window.device_id
+                    trace.device_id
                 ));
             }
             let outcome = match row.outcome.as_str() {
@@ -380,21 +425,13 @@ async fn export(pool: &PgPool, study: Study) -> Result<ReplayInput, String> {
                 _ => return Err("unsupported attempt outcome".into()),
             };
             has_non_skipped |= outcome != "skipped";
-            observations.push(Observation { at_ms, outcome });
+            trace.observations.push(Observation { at_ms, outcome });
             previous = Some(at_ms);
         }
         if !has_non_skipped {
-            return Err(format!("no non-skipped attempts for {}", window.device_id));
+            return Err(format!("no non-skipped attempts for {}", trace.device_id));
         }
-        traces.push(ReplayTrace {
-            device_id: window.device_id,
-            window_id: window.window_id,
-            interface: window.interface,
-            duration_ms,
-            observations,
-            ground_truth,
-            departure_windows,
-        });
+        traces.push(trace);
     }
     tx.commit()
         .await
@@ -426,6 +463,7 @@ async fn run() -> Result<(), String> {
     let bytes =
         std::fs::read(Path::new(&args[0])).map_err(|e| format!("cannot read study: {e}"))?;
     let study: Study = serde_json::from_slice(&bytes).map_err(|e| format!("invalid study: {e}"))?;
+    let study = prepare_study(study)?;
     let url = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is required")?;
     let pool = PgPool::connect(&url)
         .await
@@ -490,16 +528,7 @@ mod tests {
             .await
             .unwrap();
         }
-        serde_json::json!({
-            "schema_version": 1,
-            "dataset": { "id": "test", "kind": "lab", "description": "test window",
-                "ground_truth_source": "independent test label" },
-            "policy": { "offline_after_missed_scans": 4, "offline_after_secs": 1200 },
-            "traces": [{ "device_id": "device-1", "mac_address": MAC,
-                "interface": "eth0", "start": start,
-                "end": start + Duration::minutes(10),
-                "ground_truth": [{ "at": start, "state": "online" }] }]
-        })
+        minimal_study()
     }
 
     #[sqlx::test(migrations = "../../migrations")]
@@ -518,7 +547,7 @@ mod tests {
         second["ground_truth"][0]["at"] = json!(boundary);
         study["traces"] = json!([second, first]);
 
-        let replay_input = export(&db, serde_json::from_value(study.clone()).unwrap())
+        let replay_input = export(&db, prepare_fixture(study.clone()).unwrap())
             .await
             .unwrap();
         let bytes = serde_json::to_vec(&replay_input).unwrap();
@@ -530,15 +559,21 @@ mod tests {
 
         let mut overlap = study.clone();
         overlap["traces"][1]["end"] = json!(boundary + Duration::milliseconds(1));
-        assert!(export_error(&db, overlap)
-            .await
-            .contains("overlapping windows"));
+        assert!(study_error(overlap).contains("overlapping windows"));
         study["traces"][1]["device_id"] = json!("another-id");
-        assert!(export_error(&db, study).await.contains("one-to-one"));
+        assert!(study_error(study).contains("one-to-one"));
+    }
+
+    fn prepare_fixture(study: serde_json::Value) -> Result<PreparedStudy, String> {
+        prepare_study(serde_json::from_value(study).unwrap())
+    }
+
+    fn study_error(study: serde_json::Value) -> String {
+        prepare_fixture(study).err().expect("invalid study")
     }
 
     async fn export_error(db: &PgPool, study_json: serde_json::Value) -> String {
-        export(db, serde_json::from_value(study_json).unwrap())
+        export(db, prepare_fixture(study_json).unwrap())
             .await
             .err()
             .expect("export should have failed")
@@ -547,7 +582,7 @@ mod tests {
     #[sqlx::test(migrations = "../../migrations")]
     async fn exports_reply_miss_failure_and_skip(db: PgPool) {
         let study_json = seed(&db).await;
-        let output = export(&db, serde_json::from_value(study_json).unwrap())
+        let output = export(&db, prepare_fixture(study_json).unwrap())
             .await
             .unwrap();
         presence_replay::replay_json(&serde_json::to_vec(&output).unwrap()).unwrap();
@@ -584,7 +619,7 @@ mod tests {
             .bind(start())
         };
         insert("eth1").execute(&db).await.unwrap();
-        assert!(export(&db, serde_json::from_value(study.clone()).unwrap())
+        assert!(export(&db, prepare_fixture(study.clone()).unwrap())
             .await
             .is_ok());
         insert("eth0").execute(&db).await.unwrap();
@@ -620,12 +655,8 @@ mod tests {
         study["traces"][0]["departure_windows"] = artifact["departure_windows"].clone();
         let mut legacy = study.clone();
         legacy["schema_version"] = serde_json::json!(1);
-        assert!(export_error(&db, legacy)
-            .await
-            .contains("study schema_version 2"));
-        let output = export(&db, serde_json::from_value(study).unwrap())
-            .await
-            .unwrap();
+        assert!(study_error(legacy).contains("study schema_version 2"));
+        let output = export(&db, prepare_fixture(study).unwrap()).await.unwrap();
         assert_eq!(output.schema_version, 3);
         let window = output.traces[0].departure_windows[0];
         assert_eq!((window.earliest_ms, window.latest_ms), (238000, 242000));
@@ -706,9 +737,6 @@ mod tests {
             .contains("mismatched scan interface or timestamp"));
     }
 
-    /// A syntactically valid study whose input passes serde but can be mutated to
-    /// trip one input validation. These checks run before any database read, so
-    /// the error is about the study, not the inventory.
     fn minimal_study() -> serde_json::Value {
         let start = start();
         serde_json::json!({
@@ -723,93 +751,99 @@ mod tests {
         })
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn rejects_a_study_that_is_not_a_lab_window(db: PgPool) {
+    #[test]
+    fn rejects_a_study_that_is_not_a_lab_window() {
         let mut study = minimal_study();
         study["dataset"]["kind"] = serde_json::json!("synthetic");
-        assert!(export_error(&db, study)
-            .await
-            .contains("schema_version 1, 2 or 3, dataset.kind lab"));
+        assert!(study_error(study).contains("schema_version 1, 2 or 3, dataset.kind lab"));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn rejects_a_non_positive_miss_threshold(db: PgPool) {
+    #[test]
+    fn rejects_a_non_positive_miss_threshold() {
         let mut study = minimal_study();
         study["policy"]["offline_after_missed_scans"] = serde_json::json!(0);
-        assert!(export_error(&db, study)
-            .await
-            .contains("offline_after_missed_scans must be positive"));
+        assert!(study_error(study).contains("offline_after_missed_scans must be positive"));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn rejects_blank_dataset_provenance(db: PgPool) {
+    #[test]
+    fn rejects_blank_dataset_provenance() {
         let mut study = minimal_study();
         study["dataset"]["ground_truth_source"] = serde_json::json!("   ");
-        assert!(export_error(&db, study)
-            .await
-            .contains("dataset provenance fields must not be blank"));
+        assert!(study_error(study).contains("dataset provenance fields must not be blank"));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn rejects_a_trace_whose_end_precedes_its_start(db: PgPool) {
+    #[test]
+    fn rejects_a_trace_whose_end_precedes_its_start() {
         let mut study = minimal_study();
         // end < start: a negative duration, which is the "end after start" check.
         study["traces"][0]["end"] = serde_json::to_value(start() - Duration::minutes(1)).unwrap();
-        assert!(export_error(&db, study)
-            .await
-            .contains("trace end must be after start"));
+        assert!(study_error(study).contains("trace end must be after start"));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn rejects_a_zero_length_trace(db: PgPool) {
+    #[test]
+    fn rejects_a_zero_length_trace() {
         let mut study = minimal_study();
         // end == start: a zero duration, caught by the positive-duration check.
         study["traces"][0]["end"] = serde_json::to_value(start()).unwrap();
-        assert!(export_error(&db, study)
-            .await
-            .contains("trace duration must be positive"));
+        assert!(study_error(study).contains("trace duration must be positive"));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn rejects_duplicate_device_pseudonyms(db: PgPool) {
-        // seed provides the inventory the first trace needs, so the export
-        // reaches the second trace and rejects the repeated device_id.
-        let study_json = seed(&db).await;
-        let mut study = study_json.clone();
+    #[test]
+    fn rejects_duplicate_device_pseudonyms() {
+        let mut study = minimal_study();
         let second = study["traces"][0].clone();
         study["traces"].as_array_mut().unwrap().push(second);
-        assert!(export_error(&db, study)
-            .await
-            .contains("device IDs must be unique"));
+        assert!(study_error(study).contains("device IDs must be unique"));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn rejects_non_increasing_ground_truth_labels(db: PgPool) {
+    #[test]
+    fn rejects_missing_labels_in_a_later_trace_before_database_access() {
+        let mut study = minimal_study();
+        let mut second = study["traces"][0].clone();
+        second["device_id"] = serde_json::json!("device-2");
+        second["mac_address"] = serde_json::json!("aa:bb:cc:00:00:02");
+        second["ground_truth"] = serde_json::json!([]);
+        study["traces"].as_array_mut().unwrap().push(second);
+        assert_eq!(
+            study_error(study),
+            "ground-truth labels are required for device-2"
+        );
+    }
+
+    #[test]
+    fn rejects_departure_windows_without_matching_labels() {
+        let mut study = minimal_study();
+        study["schema_version"] = serde_json::json!(2);
+        study["traces"][0]["departure_windows"] = serde_json::json!([{
+            "earliest": start() + Duration::minutes(1),
+            "latest": start() + Duration::minutes(2)
+        }]);
+        assert!(study_error(study).contains("departure windows must match"));
+    }
+
+    #[test]
+    fn rejects_non_increasing_ground_truth_labels() {
         let mut study = minimal_study();
         let start = start();
         study["traces"][0]["ground_truth"] = serde_json::json!([
             { "at": start, "state": "online" },
             { "at": start, "state": "offline" }
         ]);
-        assert!(export_error(&db, study)
-            .await
-            .contains("ground-truth labels must strictly increase"));
+        assert!(study_error(study).contains("ground-truth labels must strictly increase"));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn rejects_a_label_outside_the_trace_window(db: PgPool) {
+    #[test]
+    fn rejects_a_label_outside_the_trace_window() {
         let mut study = minimal_study();
         let start = start();
         study["traces"][0]["ground_truth"] =
             serde_json::json!([{ "at": start - Duration::minutes(1), "state": "online" }]);
-        assert!(export_error(&db, study)
-            .await
-            .contains("outside its half-open trace window"));
+        assert!(study_error(study).contains("outside its half-open trace window"));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn rejects_lossy_reference_times(db: PgPool) {
-        let original = seed(&db).await;
+    #[test]
+    fn rejects_lossy_reference_times() {
+        let original = minimal_study();
         for field in ["start", "end"] {
             let mut study = original.clone();
             let at = if field == "start" {
@@ -819,9 +853,7 @@ mod tests {
             };
             study["traces"][0][field] =
                 serde_json::to_value(at + Duration::microseconds(1)).unwrap();
-            assert!(export_error(&db, study)
-                .await
-                .contains("whole milliseconds"));
+            assert!(study_error(study).contains("whole milliseconds"));
         }
         let mut study = original.clone();
         // This isolated label would previously truncate backwards to 239999 ms,
@@ -830,14 +862,10 @@ mod tests {
             { "at": start(), "state": "unknown" },
             { "at": start() + Duration::minutes(4) - Duration::microseconds(1), "state": "online" }
         ]);
-        assert!(export_error(&db, study)
-            .await
-            .contains("whole milliseconds"));
+        assert!(study_error(study).contains("whole milliseconds"));
         let mut study = original;
         study["traces"][0]["ground_truth"][0]["at"] = serde_json::json!("2026-01-01T12:00:60Z");
-        assert!(export_error(&db, study)
-            .await
-            .contains("without leap seconds"));
+        assert!(study_error(study).contains("without leap seconds"));
     }
 
     #[sqlx::test(migrations = "../../migrations")]
@@ -852,9 +880,7 @@ mod tests {
         sqlx::query("INSERT INTO scan_attempts (interface, attempted_at, outcome, failure_kind) VALUES ('eth0', $1, 'failed', 'scanner')")
             .bind(start() + Duration::microseconds(540001234))
             .execute(&db).await.unwrap();
-        let output = export(&db, serde_json::from_value(study).unwrap())
-            .await
-            .unwrap();
+        let output = export(&db, prepare_fixture(study).unwrap()).await.unwrap();
         let value = serde_json::to_value(&output).unwrap();
         assert_eq!(value["traces"][0]["ground_truth"][1]["at_ms"], 240001);
         assert_eq!(value["traces"][0]["observations"][4]["at_ms"], 540001);
@@ -863,15 +889,6 @@ mod tests {
         for method in report["aggregate"].as_array().unwrap() {
             assert_eq!(method["metrics"]["confusion"]["unlabeled_ms"], 240001);
         }
-    }
-
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn rejects_a_trace_without_ground_truth_labels(db: PgPool) {
-        let mut study = minimal_study();
-        study["traces"][0]["ground_truth"] = serde_json::json!([]);
-        assert!(export_error(&db, study)
-            .await
-            .contains("ground-truth labels are required"));
     }
 
     #[sqlx::test(migrations = "../../migrations")]
